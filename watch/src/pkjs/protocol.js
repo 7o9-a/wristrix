@@ -1,9 +1,9 @@
 // Message layout shared with src/c/app.h
 
-var Type = { STATUS: 1, PAIR: 2, CHATS: 3, CHAT: 4, MESSAGES: 5, QUICK: 6, REACTIONS: 7, SENT: 8 };
-var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6 };
+var Type = { STATUS: 1, PAIR: 2, CHATS: 3, CHAT: 4, MESSAGES: 5, QUICK: 6, REACTIONS: 7, SENT: 8, FOUND: 9, LOOK: 10 };
+var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6, FIND: 7 };
 var Status = { OK: 0, OFFLINE: 1, SIGNED_OUT: 2, LOADING: 3 };
-var Flag = { DM: 1, OWN: 2, INCOMING: 4, UNREAD: 8 };
+var Flag = { DM: 1, OWN: 2, INCOMING: 4, UNREAD: 8, FAVOURITE: 16 };
 
 // Byte limits on the watch, including the terminating zero
 var NAME_LEN = 40;
@@ -11,8 +11,10 @@ var PREVIEW_LEN = 64;
 var TEXT_LEN = 600;
 var SENDER_LEN = 28;
 var OPTION_LEN = 64;
-var MAX_CHATS = 20;
-var MAX_MESSAGES = 12;
+var DETAIL_LEN = 64;
+var MAX_CHATS = 30;
+var MAX_MESSAGES = 20;  // 12 on the Pebble 2 Duo
+var MAX_FOUND = 8;
 var MAX_OPTIONS = 10;
 var CHUNK_BYTES = 900;
 
@@ -82,15 +84,21 @@ function encodeChunks(base, records) {
 
 function encodeChats(chats) {
   return encodeChunks({ Type: Type.CHATS }, chats.slice(0, MAX_CHATS).map(function (c) {
-    return [c.id, (c.dm ? Flag.DM : 0) | (c.unread ? Flag.UNREAD : 0), Math.floor(c.at / 1000),
+    return [c.id, (c.dm ? Flag.DM : 0) | (c.unread ? Flag.UNREAD : 0) | (c.fav ? Flag.FAVOURITE : 0), Math.floor(c.at / 1000),
       truncateUtf8(clean(c.name), NAME_LEN - 1), truncateUtf8(clean(c.preview), PREVIEW_LEN - 1)];
   }));
 }
 
-function encodeChat(chat, incoming) {
+function encodeFound(found) {
+  return encodeChunks({ Type: Type.FOUND }, found.slice(0, MAX_FOUND).map(function (f) {
+    return [f.id, truncateUtf8(clean(f.name), NAME_LEN - 1), truncateUtf8(clean(f.detail), DETAIL_LEN - 1)];
+  }));
+}
+
+function encodeChat(chat, incoming, limit) {
   var flags = (chat.dm ? Flag.DM : 0) | (incoming ? Flag.INCOMING : 0);
   return [{ Type: Type.CHAT, Id: chat.id, Flags: flags, Text: truncateUtf8(clean(chat.name), NAME_LEN - 1) }].concat(
-    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, chat.messages.slice(-MAX_MESSAGES).map(function (m) {
+    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, chat.messages.slice(-(limit || MAX_MESSAGES)).map(function (m) {
       return [m.id, m.own ? Flag.OWN : 0, Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
         truncateUtf8(clean(m.text, true) + (m.reactions ? ' [' + clean(m.reactions) + ']' : ''), TEXT_LEN - 1)];
     })));
@@ -141,5 +149,5 @@ MessageQueue.prototype.next = function () {
 module.exports = {
   Type: Type, Cmd: Cmd, Status: Status, Flag: Flag, CHUNK_BYTES: CHUNK_BYTES, OPTION_LEN: OPTION_LEN,
   clean: clean, utf8Length: utf8Length, truncateUtf8: truncateUtf8, encodeChunks: encodeChunks,
-  encodeChats: encodeChats, encodeChat: encodeChat, encodeOptions: encodeOptions, MessageQueue: MessageQueue
+  encodeChats: encodeChats, encodeChat: encodeChat, encodeFound: encodeFound, encodeOptions: encodeOptions, MessageQueue: MessageQueue
 };

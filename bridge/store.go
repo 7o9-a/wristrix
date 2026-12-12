@@ -130,14 +130,16 @@ func (s *Store) setKV(key, value string) error {
 
 // Settings are the choices a person makes on the web page.
 type Settings struct {
-	Lang      string   `json:"lang"`
-	Popups    bool     `json:"popups"`
-	Quick     []string `json:"quick"`
-	Reactions []string `json:"reactions"`
+	Lang   string `json:"lang"`
+	Popups bool   `json:"popups"`
+	// Favourite chats above the recent ones
+	Favourites bool     `json:"favourites"`
+	Quick      []string `json:"quick"`
+	Reactions  []string `json:"reactions"`
 }
 
 func defaultSettings(lang string) Settings {
-	s := Settings{Lang: "en", Popups: true, Reactions: []string{"👍", "❤️", "😂", "😮", "😢", "🙏"},
+	s := Settings{Lang: "en", Popups: true, Favourites: true, Reactions: []string{"👍", "❤️", "😂", "😮", "😢", "🙏"},
 		Quick: []string{"OK", "Yes", "No", "On my way", "Thanks!", "Call you later"}}
 	if lang == "de" {
 		s.Lang = "de"
@@ -266,6 +268,22 @@ func (s *Store) chatHandle(user id.UserID, room id.RoomID) (h int64, err error) 
 		err = s.db.QueryRow(`INSERT INTO chat (user_id, room_id) VALUES (?, ?) RETURNING handle`, user, room).Scan(&h)
 	}
 	return
+}
+
+// moveHandle gives a chat's number to another room.
+func (s *Store) moveHandle(user id.UserID, from, to id.RoomID) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`DELETE FROM chat WHERE user_id = ? AND room_id = ?`, user, to); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE chat SET room_id = ? WHERE user_id = ? AND room_id = ?`, to, user, from); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) chatRoom(user id.UserID, handle int64) (room id.RoomID, err error) {

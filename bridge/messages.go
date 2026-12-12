@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,6 +36,7 @@ type Chat struct {
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
 	DM      bool   `json:"dm"`
+	Fav     bool   `json:"fav"`
 	Unread  int    `json:"unread"`
 	At      int64  `json:"at"`
 	Preview string `json:"preview"`
@@ -51,9 +53,11 @@ type Message struct {
 
 var words = map[string]map[string]string{
 	"en": {"photo": "Photo", "video": "Video", "voice": "Voice message", "audio": "Audio", "file": "File", "sticker": "Sticker",
-		"location": "Location", "poll": "Poll", "encrypted": "Encrypted message", "message": "New message", "you": "You", "unnamed": "Unnamed chat"},
+		"location": "Location", "poll": "Poll", "encrypted": "Encrypted message", "message": "New message", "you": "You", "unnamed": "Unnamed chat",
+		"group": "Group", "new": "New chat"},
 	"de": {"photo": "Foto", "video": "Video", "voice": "Sprachnachricht", "audio": "Audio", "file": "Datei", "sticker": "Sticker",
-		"location": "Standort", "poll": "Umfrage", "encrypted": "Verschlüsselte Nachricht", "message": "Neue Nachricht", "you": "Du", "unnamed": "Chat ohne Namen"},
+		"location": "Standort", "poll": "Umfrage", "encrypted": "Verschlüsselte Nachricht", "message": "Neue Nachricht", "you": "Du", "unnamed": "Chat ohne Namen",
+		"group": "Gruppe", "new": "Neuer Chat"},
 }
 
 func word(lang, key string) string {
@@ -131,6 +135,16 @@ func (a *Account) displayName(ctx context.Context, room id.RoomID, user id.UserI
 	return user.Localpart()
 }
 
+// nameOf finds the name of somebody from any group they are in.
+func (a *Account) nameOf(ctx context.Context, user id.UserID) (name string) {
+	_ = a.cli.DB.QueryRow(a.ctx(ctx), `SELECT json_extract(e.content, '$.displayname') FROM current_state c JOIN event e ON e.rowid = c.event_rowid
+		WHERE c.event_type = 'm.room.member' AND c.state_key = $1 AND json_extract(e.content, '$.displayname') <> '' LIMIT 1`, user).Scan(&name)
+	if name = strings.TrimSpace(name); name == "" {
+		name = user.Localpart()
+	}
+	return
+}
+
 func roomName(r *database.Room, lang string) string {
 	if r.Name != nil && strings.TrimSpace(*r.Name) != "" {
 		return strings.TrimSpace(*r.Name)
@@ -178,56 +192,94 @@ func shorten(s string, runes int) string {
 	return strings.TrimRight(string(r[:runes-1]), " ") + "…"
 }
 
-// chats lists the most recent chats, newest first.
+const maxFavourites = 10
+
+// chats lists the most recent chats, newest first. Favourites come before them, unless somebody prefers
+// to have them in between.
 func (a *Account) chats(ctx context.Context, limit int) ([]Chat, error) {
 	ctx = a.ctx(ctx)
-	rooms, err := a.cli.DB.Room.GetBySortTS(ctx, time.Now().Add(24*time.Hour), limit*2)
+	order, err := a.rooms(ctx)
 	if err != nil {
 		return nil, err
 	}
-	lang := a.b.store.settings(a.User).Lang
-	out := make([]Chat, 0, limit)
-	for _, r := range rooms {
-		if r.Tombstone != nil && r.Tombstone.ReplacementRoom != "" {
+	s := a.b.store.settings(a.User)
+	favourites, recent := []Chat{}, []Chat{}
+	for _, o := range order {
+		first := o.Favourite && s.Favourites && len(favourites) < maxFavourites
+		if !first && len(recent) == limit {
+			continue
+		}
+		r, err := a.cli.DB.Room.Get(ctx, o.Room)
+		if err != nil {
+			return nil, err
+		}
+		if r == nil || replaced(r) {
 			continue
 		}
 		handle, err := a.b.store.chatHandle(a.User, r.ID)
 		if err != nil {
 			return nil, err
 		}
-		c := Chat{ID: handle, Name: roomName(r, lang), DM: isDM(r), Unread: r.UnreadMessages, At: r.SortingTimestamp.UnixMilli()}
+		c := Chat{ID: handle, Name: roomName(r, s.Lang), DM: isDM(r), Fav: first, Unread: r.UnreadMessages, At: o.At}
 		if r.MarkedUnread != nil && *r.MarkedUnread {
 			c.Unread = max(c.Unread, 1)
 		}
-		if r.PreviewEventRowID != 0 {
-			if evt, err := a.cli.DB.Event.GetByRowID(ctx, r.PreviewEventRowID); err == nil && evt != nil {
-				c.Preview = shorten(describe(evt, lang), 100)
+		if o.Message != 0 {
+			if evt, err := a.cli.DB.Event.GetByRowID(ctx, o.Message); err == nil && evt != nil {
+				c.Preview = shorten(describe(evt, s.Lang), 100)
 				if evt.Sender == a.User {
-					c.Preview = word(lang, "you") + ": " + c.Preview
+					c.Preview = word(s.Lang, "you") + ": " + c.Preview
 				} else if !c.DM {
 					c.Preview = a.displayName(ctx, r.ID, evt.Sender) + ": " + c.Preview
 				}
 			}
 		}
-		if out = append(out, c); len(out) == limit {
-			break
+		if first {
+			favourites = append(favourites, c)
+		} else {
+			recent = append(recent, c)
 		}
 	}
-	return out, nil
+	return append(favourites, recent...), nil
 }
 
 // messages returns the newest messages of a chat, oldest first.
 func (a *Account) messages(ctx context.Context, room id.RoomID, limit int) ([]Message, error) {
 	ctx = a.ctx(ctx)
 	lang := a.b.store.settings(a.User).Lang
-	resp, err := a.cli.Paginate(ctx, room, 0, 50, false)
-	if err != nil {
-		return nil, err
-	}
-	_ = a.cli.DB.Event.FillReactionCounts(ctx, room, resp.Events)
 	names := map[id.UserID]string{}
-	var out []Message
-	for _, evt := range resp.Events {
+	for page := 100; ; page *= 2 {
+		resp, err := a.cli.Paginate(ctx, room, 0, page, false)
+		if err != nil {
+			return nil, err
+		}
+		out := a.readable(ctx, room, resp.Events, names, limit, lang)
+		// After signing in, and after a break, only the end of a chat is here. The server has the rest.
+		if len(out) == limit || page == 800 || len(resp.Events) < page && !a.fetchOlder(ctx, room) {
+			slices.Reverse(out)
+			return out, nil
+		}
+	}
+}
+
+// fetchOlder gets older events of a chat from the server. It returns false if there are none or it fails.
+func (a *Account) fetchOlder(ctx context.Context, room id.RoomID) bool {
+	defer a.b.locks.lock(string(a.User) + "/older/" + string(room))()
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	resp, err := a.cli.PaginateServer(ctx, room, 100, false)
+	if err != nil {
+		a.log.Warn().Err(err).Stringer("room", room).Msg("Cannot get older messages")
+		return false
+	}
+	return len(resp.Events) > 0 || resp.HasMore
+}
+
+// readable picks what can be shown from events, the newest first.
+func (a *Account) readable(ctx context.Context, room id.RoomID, evts []*database.Event, names map[id.UserID]string, limit int, lang string) []Message {
+	_ = a.cli.DB.Event.FillReactionCounts(ctx, room, evts)
+	out := []Message{}
+	for _, evt := range evts {
 		if len(out) == limit {
 			break
 		}
@@ -251,10 +303,7 @@ func (a *Account) messages(ctx context.Context, room id.RoomID, limit int) ([]Me
 		out = append(out, Message{ID: int64(evt.RowID), Own: evt.Sender == a.User, Sender: names[evt.Sender],
 			Text: shorten(text, 1000), At: evt.Timestamp.UnixMilli(), Reactions: strings.Join(re, "")})
 	}
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	return out, nil
+	return out
 }
 
 // markRead marks everything in a chat as read.
@@ -267,16 +316,8 @@ func (a *Account) markRead(ctx context.Context, room id.RoomID) error {
 	return a.cli.MarkRead(ctx, room, evts[0].ID, event.ReceiptTypeRead, "")
 }
 
-// unread counts chats with unread messages among the recent ones.
+// unread counts chats with unread messages.
 func (a *Account) unread(ctx context.Context) (n int) {
-	rooms, err := a.cli.DB.Room.GetBySortTS(a.ctx(ctx), time.Now().Add(24*time.Hour), 50)
-	if err != nil {
-		return 0
-	}
-	for _, r := range rooms {
-		if r.UnreadNotifications > 0 {
-			n++
-		}
-	}
+	_ = a.cli.DB.QueryRow(a.ctx(ctx), `SELECT COUNT(*) FROM room WHERE unread_notifications > 0`).Scan(&n)
 	return
 }

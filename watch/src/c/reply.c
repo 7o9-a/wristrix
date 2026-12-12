@@ -9,7 +9,7 @@ static TextLayer *s_label;
 static State s_state;
 static AppTimer *s_timer;
 static DictationSession *s_dictation;
-static int32_t s_dictation_chat;
+static int32_t s_dictation_chat, s_dictation_answer_to;
 static bool s_dictating;
 
 // Kept until it is sent, so a failure never costs the dictated text
@@ -23,7 +23,7 @@ static void prv_submit(void) {
   if (s_reply.reaction) {
     comm_react(s_reply.chat, s_reply.op, s_reply.message, s_reply.text);
   } else {
-    comm_send(s_reply.chat, s_reply.op, s_reply.text);
+    comm_send(s_reply.chat, s_reply.op, s_reply.message, s_reply.text);
   }
 }
 
@@ -80,7 +80,7 @@ static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
   const int16_t h = BIG ? 72 : 60;
-  s_label = text_layer_create(GRect(10, (b.size.h - h) / 2 - 4, b.size.w - 20, h + 8));
+  s_label = text_layer_create(GRect(6, (b.size.h - h) / 2 - 4, b.size.w - 12, h + 8));
   text_layer_set_background_color(s_label, GColorClear);
   text_layer_set_text_color(s_label, GColorWhite);
   text_layer_set_font(s_label, fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD));
@@ -115,8 +115,8 @@ static void prv_start(int32_t chat, int32_t message, bool reaction, const char *
   prv_submit();
 }
 
-void reply_text(int32_t chat, const char *text) {
-  prv_start(chat, 0, false, text);
+void reply_text(int32_t chat, int32_t answer_to, const char *text) {
+  prv_start(chat, answer_to, false, text);
 }
 
 void reply_react(int32_t chat, int32_t message, const char *emoji) {
@@ -124,18 +124,22 @@ void reply_react(int32_t chat, int32_t message, const char *emoji) {
 }
 
 static void prv_dictated(DictationSession *session, DictationSessionStatus status, char *text, void *context) {
+  if (!s_dictating) {
+    return;  // every session hears about every dictation, this one was for the other
+  }
   s_dictating = false;
   if (status == DictationSessionStatusSuccess && text && text[0]) {
-    prv_start(s_dictation_chat, 0, false, text);
+    prv_start(s_dictation_chat, s_dictation_answer_to, false, text);
   }
 }
 
-void reply_dictate(int32_t chat) {
+void reply_dictate(int32_t chat, int32_t answer_to) {
   if (!s_dictation) {
     s_dictation = dictation_session_create(TEXT_LEN, prv_dictated, NULL);
   }
   if (s_dictation) {
     s_dictation_chat = chat;
+    s_dictation_answer_to = answer_to;
     s_dictating = dictation_session_start(s_dictation) == DictationSessionStatusSuccess;
   }
 }

@@ -21,7 +21,7 @@ const TEXT = {
 		push_text: 'Get new messages as notifications on this phone. Your watch shows them too.', push_is_on: 'Notifications are on for this device.',
 		push_on: 'Switch on notifications', push_off: 'Switch off notifications', push_denied: 'Notifications are blocked. Allow them in your phone’s settings.',
 		test: 'Try it', test_text: 'Sends a pretend message to your watch and phone.', test_button: 'Send a test message', test_sent: 'Sent. Look at your watch.',
-		settings: 'Settings', popups: 'Open new messages on the watch by themselves (Android)', quick: 'Quick replies, one per line',
+		settings: 'Settings', favourites: 'Show favourite chats above recent ones', popups: 'Open new messages on the watch by themselves (Android)', quick: 'Quick replies, one per line',
 		reactions: 'Reactions, separated by spaces', language: 'Language', save: 'Save', saved: 'Saved.',
 		account: 'Account', logout: 'Sign out of this page', disconnect: 'Disconnect and delete everything',
 		disconnect_sure: 'Disconnect your watch and phone and delete all your chats from this bridge? Your Matrix account is not affected.',
@@ -63,7 +63,7 @@ const TEXT = {
 		push_text: 'Neue Nachrichten als Mitteilung auf diesem Handy. Die Uhr zeigt sie auch.', push_is_on: 'Mitteilungen sind auf diesem Gerät an.',
 		push_on: 'Mitteilungen einschalten', push_off: 'Mitteilungen ausschalten', push_denied: 'Mitteilungen sind blockiert. Erlaube sie in den Einstellungen des Handys.',
 		test: 'Ausprobieren', test_text: 'Schickt eine Testnachricht an Uhr und Handy.', test_button: 'Testnachricht senden', test_sent: 'Gesendet. Schau auf die Uhr.',
-		settings: 'Einstellungen', popups: 'Neue Nachrichten auf der Uhr von selbst öffnen (Android)', quick: 'Schnellantworten, eine pro Zeile',
+		settings: 'Einstellungen', favourites: 'Favoriten über den letzten Chats zeigen', popups: 'Neue Nachrichten auf der Uhr von selbst öffnen (Android)', quick: 'Schnellantworten, eine pro Zeile',
 		reactions: 'Reaktionen, mit Leerzeichen getrennt', language: 'Sprache', save: 'Speichern', saved: 'Gespeichert.',
 		account: 'Konto', logout: 'Von dieser Seite abmelden', disconnect: 'Trennen und alles löschen',
 		disconnect_sure: 'Uhr und Handy trennen und alle deine Chats von dieser Bridge löschen? Dein Matrix-Konto bleibt unberührt.',
@@ -170,6 +170,7 @@ async function refresh() {
 	show('android', android);
 	show('apk', me.files.includes('wristrix.apk'));
 	$('popups').checked = me.settings.popups;
+	$('favourites').checked = me.settings.favourites;
 	$('quick').value = me.settings.quick.join('\n');
 	$('reactions').value = me.settings.reactions.join(' ');
 	$('lang').value = me.settings.lang;
@@ -301,7 +302,7 @@ on('test', 'click', async () => {
 	notice(t('test_sent'));
 });
 on('settings-form', 'submit', async () => {
-	await call('POST', 'settings', { lang: $('lang').value, popups: $('popups').checked,
+	await call('POST', 'settings', { lang: $('lang').value, popups: $('popups').checked, favourites: $('favourites').checked,
 		quick: $('quick').value.split('\n'), reactions: $('reactions').value.split(/\s+/) });
 	await refresh();
 	notice(t('saved'));

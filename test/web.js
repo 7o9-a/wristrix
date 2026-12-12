@@ -68,6 +68,8 @@ const { mkdirSync } = require('node:fs');
   if (page.url() !== 'https://pebble.test/') await page.goto('https://pebble.test/');
   await page.waitForSelector('#home:not([hidden])');
 
+  assert.ok(await page.isChecked('#favourites'), 'favourites come first unless changed');
+  await page.uncheck('#favourites');
   await page.fill('#quick', 'Ja\nNein\nBin gleich da');
   await page.click('#settings-form button');
   await page.waitForTimeout(500);
@@ -78,8 +80,27 @@ const { mkdirSync } = require('node:fs');
   assert.equal(opened.lang, 'de');
   await page.reload();
   await page.waitForSelector('#home:not([hidden])');
+  assert.ok(!await page.isChecked('#favourites'), 'the choice about favourites is kept');
   await shot(page, '4-home-android');
   console.log('problems:', page.problems);
+
+  // The settings page inside the Pebble app, with a stand-in for that app
+  const settings = await (await browser.newContext({ locale: 'de-DE', viewport: { width: 390, height: 700 } })).newPage();
+  settings.on('pageerror', (e) => page.problems.push(String(e)));
+  await settings.addInitScript(() => {
+    window.sent = [];
+    window.Pebble = {
+      addEventListener: (name, f) => setTimeout(() => f({ target: 'pkjs' }), 50),
+      sendMessage: (to, m) => { window.sent.push(m); return Promise.resolve({ server: 'https://pebble.test', linked: true, lang: 'de', size: m.type === 'size' ? m.size : 1 }); }
+    };
+  });
+  await settings.goto('file:///t/settings.html');
+  await settings.waitForFunction(() => document.getElementById('server').value);
+  assert.equal(await settings.inputValue('#size'), '1');
+  await settings.selectOption('#size', { label: 'Groß' });
+  assert.deepEqual(await settings.evaluate(() => window.sent.at(-1)), { type: 'size', size: 2 });
+  await shot(settings, '8-pebble-app-settings');
+  assert.deepEqual(page.problems, []);
 
   for (const file of ['wristrix.pbw', 'wristrix.apk']) {
     const r = await page.request.get('https://pebble.test/get/' + file);

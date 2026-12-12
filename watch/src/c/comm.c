@@ -60,7 +60,7 @@ static void prv_next(void) {
   }
   dict_write_uint8(iter, MESSAGE_KEY_Type, out->cmd);
   dict_write_int32(iter, MESSAGE_KEY_Id, out->chat);
-  if (out->cmd == CMD_SEND || out->cmd == CMD_REACT) {
+  if (out->text) {
     dict_write_int32(iter, MESSAGE_KEY_Op, out->op);
     dict_write_int32(iter, MESSAGE_KEY_Msg, out->message);
     dict_write_cstring(iter, MESSAGE_KEY_Text, out->text);
@@ -169,6 +169,20 @@ static void prv_chats(const char *p, int index, int count) {
   }
 }
 
+static void prv_found(const char *p, bool failed) {
+  static Found s_found[MAX_FOUND];
+  uint32_t n;
+  int count = 0;
+  while (*p && count < MAX_FOUND) {
+    Found *f = &s_found[count++];
+    p = prv_number(p, &n);
+    f->id = (int32_t)n;
+    p = prv_field(p, f->name, sizeof(f->name));
+    p = prv_end_record(prv_field(p, f->detail, sizeof(f->detail)));
+  }
+  find_results(s_found, count, failed);
+}
+
 static void prv_messages(int32_t chat, const char *p, int index, int count) {
   uint32_t n;
   if (chat != s_staging.id || index != s_staging.count) {
@@ -229,6 +243,14 @@ static void prv_received(DictionaryIterator *iter, void *context) {
     case TYPE_SENT:
       on_sent(prv_int(iter, MESSAGE_KEY_Op), flags == 1);
       break;
+    case TYPE_FOUND:
+      prv_found(text, flags == 1);
+      break;
+    case TYPE_LOOK:
+      if (look_set(flags)) {
+        on_look();
+      }
+      break;
   }
 }
 
@@ -260,8 +282,12 @@ void comm_command(Command cmd, int32_t chat) {
   prv_enqueue(cmd, chat, 0, 0, NULL);
 }
 
-void comm_send(int32_t chat, int32_t op, const char *text) {
-  prv_enqueue(CMD_SEND, chat, op, 0, text);
+void comm_send(int32_t chat, int32_t op, int32_t answer_to, const char *text) {
+  prv_enqueue(CMD_SEND, chat, op, answer_to, text);
+}
+
+void comm_find(const char *said) {
+  prv_enqueue(CMD_FIND, 0, 0, 0, said);
 }
 
 void comm_react(int32_t chat, int32_t op, int32_t message, const char *emoji) {

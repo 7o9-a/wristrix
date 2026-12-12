@@ -34,6 +34,7 @@ type Account struct {
 
 	mu        sync.Mutex
 	caughtUp  bool
+	finding   bool                                // looking for the last messages, see findLast
 	waiting   map[database.EventRowID]*time.Timer // encrypted messages whose key has not arrived yet
 	sends     map[string]chan error               // by transaction ID
 	sent      map[string]error                    // results that arrived before anybody waited
@@ -180,6 +181,9 @@ func (a *Account) onSync(sync *jsoncmd.SyncComplete) {
 	if first {
 		a.catchUp(ctx)
 	}
+	if first || len(sync.Rooms) > 0 {
+		go a.findLast()
+	}
 	for n := range sync.Notifications {
 		if n.Event.Sender == a.User {
 			continue
@@ -248,17 +252,20 @@ func (a *Account) catchUp(ctx context.Context) {
 	if since == 0 {
 		return
 	}
-	rooms, err := a.cli.DB.Room.GetBySortTS(ctx, time.Now().Add(time.Hour), 20)
+	rooms, err := a.rooms(ctx)
 	if err != nil {
 		a.log.Err(err).Msg("Cannot look for missed messages")
 		return
 	}
-	for i := len(rooms) - 1; i >= 0; i-- {
-		r := rooms[i]
-		if r.SortingTimestamp.UnixMilli() <= since || r.UnreadNotifications == 0 || r.PreviewEventRowID == 0 {
+	for i := min(len(rooms), 20) - 1; i >= 0; i-- {
+		if rooms[i].At <= since || rooms[i].Message == 0 {
 			continue
 		}
-		evt, err := a.cli.DB.Event.GetByRowID(ctx, r.PreviewEventRowID)
+		r, err := a.cli.DB.Room.Get(ctx, rooms[i].Room)
+		if err != nil || r == nil || r.UnreadNotifications == 0 {
+			continue
+		}
+		evt, err := a.cli.DB.Event.GetByRowID(ctx, rooms[i].Message)
 		if err != nil || evt == nil || evt.Sender == a.User {
 			continue
 		}

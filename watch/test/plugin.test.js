@@ -35,7 +35,7 @@ const message = { chat: 7, chat_name: 'Ben', dm: true, sender: 'Ben', text: 'Com
 test('a new message becomes a notification that can be answered', async () => {
   const stored = { token: 'tok', seq: '4' };
   const out = await run('source', {}, stored, () => ({ seq: 5, unread: 2, messages: [message] }));
-  assert.equal(out.requests[0].url, 'https://bridge.invalid/api/inbox?after=4&wait=10');
+  assert.equal(out.requests[0].url, 'https://bridge.invalid/api/inbox?after=4&wait=10&latin=1');
   assert.equal(out.requests[0].options.headers.Authorization, 'Bearer tok');
   const [n] = out.notifications;
   assert.equal(n.layout.title, 'Ben');
@@ -45,7 +45,7 @@ test('a new message becomes a notification that can be answered', async () => {
   assert.equal(out.data.instances[0].properties.unread.numericValue.value, 2);
   // Right afterwards a reply is likely, so the next request must not hold it up
   const next = await run('source', {}, stored, () => ({ seq: 5, unread: 2, messages: [] }));
-  assert.ok(next.requests[0].url.endsWith('after=5&wait=0'));
+  assert.ok(next.requests[0].url.endsWith('after=5&wait=0&latin=1'));
 });
 
 test('stays silent for what the watch has shown already', async () => {

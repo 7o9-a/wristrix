@@ -121,7 +121,7 @@ docker cp -q $proxy:/data/caddy/pki/authorities/local/root.crt "$out/ca.crt"
 demo=
 if [ "$mode" = demo ]; then
 	demo=yes
-	cp ../watch/build/watch.pbw "$out/wristrix.pbw"
+	cp ../dist/wristrix.pbw "$out/wristrix.pbw"
 	[ ! -f ../dist/wristrix.apk ] || cp ../dist/wristrix.apk "$out/"
 	set -- -test.run TestDemo -test.timeout 24h "$@"
 fi

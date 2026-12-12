@@ -26,7 +26,7 @@ func TestDemo(t *testing.T) {
 	tokens := strings.Split(os.Getenv("TEST_REGISTRATION_TOKENS"), ",")
 	register(t, hs, "admin", tokens...)
 	people := map[string]*phone{}
-	for login, name := range map[string]string{"anna": "Anna", "ben": "Ben", "clara": "Clara Schäfer", "oma": "Oma Gerda"} {
+	for login, name := range map[string]string{"anna": "Anna", "ben": "Ben", "clara": "Clara Schäfer", "oma": "Oma Gerda", "jonas": "Jonas Weber"} {
 		p := newPhone(t, hs, register(t, hs, login, tokens...))
 		if err := p.Client.SetDisplayName(t.Context(), name); err != nil {
 			t.Fatal(err)
@@ -59,7 +59,7 @@ func TestDemo(t *testing.T) {
 	for _, who := range []string{"ben", "clara", "oma"} {
 		create(who, &mautrix.ReqCreateRoom{IsDirect: true}, people[who], anna)
 	}
-	create("family", &mautrix.ReqCreateRoom{Name: "Familie 🏡"}, people["clara"], anna, people["ben"], people["oma"])
+	create("family", &mautrix.ReqCreateRoom{Name: "Familie 🏡"}, people["clara"], anna, people["ben"], people["oma"], people["jonas"])
 	if err := anna.Client.SetAccountData(t.Context(), "m.direct", direct); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +68,16 @@ func TestDemo(t *testing.T) {
 	until(t, "Anna can read Clara", func() bool { return anna.count(rooms["clara"], "Did the parcel arrive?") == 1 })
 	anna.say(t, rooms["clara"], "Yes, it is at the neighbour’s.")
 	people["ben"].say(t, rooms["family"], "Wer bringt am Sonntag Kuchen mit?")
+	// Enough to scroll through, with characters the watch lacks
+	for _, line := range [][2]string{{"ben", "Good morning! ☀️"}, {"anna", "Morning 🙂"},
+		{"ben", "Do you want to go to the lake on Saturday? The forecast says 24\u202f°C and hardly any wind, so we could take the boat. Clara would like to come along too, and she asked whether there is room for her two dogs. I told her that depends on you, since it is your boat after all. We could leave at nine, have breakfast on the way, and be back before dinner. If you would rather sleep in, Sunday works as well."},
+		{"anna", "Saturday is good"}, {"ben", "𝓖𝓻𝓮𝓪𝓽 👍🏽 → 9:00"}, {"ben", "I bring the paddles"}, {"anna", "And I make sandwiches 🥪"},
+		{"ben", "With cheese please"}} {
+		people[line[0]].say(t, rooms["ben"], line[1])
+	}
+	if err := anna.Client.AddTag(t.Context(), rooms["oma"], event.RoomTagFavourite, 0.5); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := &Config{DataDir: t.TempDir(), BaseURL: must(url.Parse(envOr("TEST_DEMO_URL", "http://demo"+addr))), MasterKey: make([]byte, 32),
 		Homeservers: []string{"test.local"}, ServerURLs: map[string]string{"test.local": hs}, Downloads: "/t"}

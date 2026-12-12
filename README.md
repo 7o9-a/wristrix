@@ -85,15 +85,31 @@ Mute your other Matrix app in the Pebble app's notification settings, or every m
 
 ### On the watch
 
-| Button | In a chat |
-|---|---|
-| Select | Speak a reply |
-| Up | Quick replies |
-| Down | Reactions |
-| Back | Return to the watchface |
+The list starts with your favourites (chats you marked as favourite in your Matrix app), then come the 20 most recent
+chats.
 
-With long messages, Up and Down scroll first. Opened by a message, the app closes by itself after 30 seconds. If you are
-using another watch app, or turned off opening on the web page, you get an ordinary notification with the same replies.
+**Write to somebody:** go up to **New message**, say a name, choose the person, speak. It finds your chats and everyone
+in your groups, and starts a new encrypted chat if you have none with that person yet.
+
+**In a chat** one message is selected, at first the newest:
+
+| Button | On the newest message | On an older one |
+|---|---|---|
+| Select | Speak a reply | Answer or react to this message |
+| Up | Go to older messages | |
+| Down | Reactions and quick replies | Go to newer messages |
+
+A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a touchscreen you can also tap a message to
+answer or react to it, drag to scroll, and swipe right to go back.
+
+Opened by a message, the app closes by itself after 30 seconds. If you are using another watch app, or turned off opening
+on the web page, you get an ordinary notification with replies and reactions.
+
+**Text size:** in the Pebble app, open the settings of Wristrix. Quick replies, reactions, language and whether favourites
+come first are set on the bridge's web page.
+
+**Letters:** the watch only has Latin letters and most emoji. Cyrillic and Greek are spelled with Latin letters, and
+what can't be shown becomes `[…]`. If your watch is set to another language, its language pack is used instead.
 
 ### iPhone
 
@@ -119,7 +135,7 @@ node --test watch/test/*.test.js
 test/run.sh all                 # real homeservers in Docker
 test/web.sh screenshots/        # the web page in a browser, with the built image
 test/run.sh demo                # a pretend world for the emulators:
-test/emulator.sh start emery    # watch
+test/emulator.sh start emery    # watch; touch, speech and screenshots: see the script
 test/android.sh                 # phone, very slow without /dev/kvm
 ```
 
@@ -133,7 +149,7 @@ before they can install yours.
 ### Releasing
 
 GitHub tests and builds every change. To publish, raise `version` in `watch/package.json`, commit, and push a tag with the
-same number: `git tag v0.2.0 && git push origin v0.2.0`. The signing key has to be in the secrets `ANDROID_KEYSTORE`
+same number: `git tag v0.3.0 && git push origin v0.3.0`. The signing key has to be in the secrets `ANDROID_KEYSTORE`
 (`base64 -w0 android/signing/release.p12`) and `ANDROID_KEYSTORE_PASSWORD` of the environment `release`.
 
 Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is.

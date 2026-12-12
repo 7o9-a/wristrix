@@ -300,6 +300,13 @@ func (b *Bridge) chatOf(r *http.Request, a *Account) (int64, id.RoomID, error) {
 	if err != nil {
 		return 0, "", errNotFound
 	}
+	if user, ok := person(room); ok {
+		if direct, err := a.directRoom(a.ctx(r.Context()), user); err != nil {
+			return 0, "", err
+		} else if direct != "" {
+			room = direct
+		}
+	}
 	return handle, room, nil
 }
 
@@ -550,9 +557,20 @@ func (b *Bridge) routes() http.Handler {
 	m.HandleFunc("GET /api/chats", b.device(func(w http.ResponseWriter, r *http.Request, a *Account) error {
 		chats, err := a.chats(r.Context(), 20)
 		if err == nil {
-			reply(w, map[string]any{"chats": chats})
+			reply(w, map[string]any{"chats": watchChats(r, chats)})
 		}
 		return err
+	}))
+	m.HandleFunc("GET /api/find", b.device(func(w http.ResponseWriter, r *http.Request, a *Account) error {
+		found, err := a.find(r.Context(), shorten(r.URL.Query().Get("q"), 100))
+		if err != nil {
+			return err
+		}
+		for i := range found {
+			found[i].Name, found[i].Detail = forWatch(found[i].Name, latin(r)), forWatch(found[i].Detail, latin(r))
+		}
+		reply(w, map[string]any{"found": found})
+		return nil
 	}))
 	m.HandleFunc("GET /api/chats/{chat}", b.device(func(w http.ResponseWriter, r *http.Request, a *Account) error {
 		if test := b.hub.test(a.User, false); r.PathValue("chat") == "0" && test != nil {
@@ -565,7 +583,7 @@ func (b *Bridge) routes() http.Handler {
 		}
 		v, err := a.chatView(r.Context(), handle, room)
 		if err == nil {
-			reply(w, v)
+			reply(w, v.forWatch(r))
 		}
 		return err
 	}))
@@ -575,7 +593,10 @@ func (b *Bridge) routes() http.Handler {
 		if err != nil {
 			return err
 		}
-		if err = a.markRead(r.Context(), room); err == nil {
+		if _, ok := person(room); !ok {
+			err = a.markRead(r.Context(), room)
+		}
+		if err == nil {
 			reply(w, map[string]bool{"ok": true})
 		}
 		return err
@@ -732,23 +753,45 @@ type ChatView struct {
 	Reactions []string  `json:"reactions"`
 }
 
+// latin says whether a watch has only Latin letters, which is so without a language pack.
+func latin(r *http.Request) bool { return r.URL.Query().Get("latin") == "1" }
+
+func watchChats(r *http.Request, chats []Chat) []Chat {
+	for i := range chats {
+		chats[i].Name, chats[i].Preview = forWatch(chats[i].Name, latin(r)), forWatch(chats[i].Preview, latin(r))
+	}
+	return chats
+}
+
+func (v *ChatView) forWatch(r *http.Request) *ChatView {
+	v.Name = forWatch(v.Name, latin(r))
+	for i := range v.Messages {
+		m := &v.Messages[i]
+		m.Sender, m.Text, m.Reactions = forWatch(m.Sender, latin(r)), forWatch(m.Text, latin(r)), forWatch(m.Reactions, latin(r))
+	}
+	return v
+}
+
 func testView(in *Incoming) *ChatView {
 	return &ChatView{ID: testChat, Name: in.ChatName, DM: true, Quick: in.Quick, Reactions: in.Reactions,
 		Messages: []Message{{ID: 1, Sender: in.Sender, Text: in.Text, At: in.At}}}
 }
 
 func (a *Account) chatView(ctx context.Context, handle int64, roomID id.RoomID) (*ChatView, error) {
+	s := a.b.store.settings(a.User)
+	if user, ok := person(roomID); ok { // a new chat, nothing in it yet
+		return &ChatView{ID: handle, Name: a.nameOf(ctx, user), DM: true, Messages: []Message{}, Quick: s.Quick, Reactions: s.Reactions}, nil
+	}
 	room, err := a.cli.DB.Room.Get(a.ctx(ctx), roomID)
 	if err != nil {
 		return nil, err
 	} else if room == nil {
 		return nil, errNotFound
 	}
-	msgs, err := a.messages(ctx, roomID, 12)
+	msgs, err := a.messages(ctx, roomID, 20)
 	if err != nil {
 		return nil, err
 	}
-	s := a.b.store.settings(a.User)
 	return &ChatView{ID: handle, Name: roomName(room, s.Lang), DM: isDM(room), Messages: msgs, Quick: s.Quick, Reactions: s.Reactions}, nil
 }
 
@@ -776,7 +819,7 @@ func (b *Bridge) apiOpen(w http.ResponseWriter, r *http.Request, a *Account) err
 			continue // read in the meantime
 		}
 		if view, err := a.chatView(ctx, alerts[i].Chat, room); err == nil {
-			out["focus"] = view
+			out["focus"] = view.forWatch(r)
 			break
 		}
 	}
@@ -784,7 +827,7 @@ func (b *Bridge) apiOpen(w http.ResponseWriter, r *http.Request, a *Account) err
 	if err != nil {
 		return err
 	}
-	out["chats"] = chats
+	out["chats"] = watchChats(r, chats)
 	reply(w, out)
 	return nil
 }
@@ -800,6 +843,7 @@ func (b *Bridge) apiSend(w http.ResponseWriter, r *http.Request, a *Account) err
 		Text  string
 		React string
 		Msg   int64
+		Reply bool // Text answers the message Msg
 	}](r)
 	if err != nil {
 		return err
@@ -813,6 +857,14 @@ func (b *Bridge) apiSend(w http.ResponseWriter, r *http.Request, a *Account) err
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
+	if user, ok := person(room); ok {
+		if in.React != "" || strings.TrimSpace(in.Text) == "" {
+			return userError("bad_request")
+		}
+		if room, err = a.startChat(ctx, user); err != nil {
+			return sendError(a, err)
+		}
+	}
 	if in.React != "" {
 		evt, err := a.cli.DB.Event.GetByRowID(a.ctx(ctx), database.EventRowID(in.Msg))
 		if err != nil {
@@ -826,8 +878,20 @@ func (b *Bridge) apiSend(w http.ResponseWriter, r *http.Request, a *Account) err
 			return sendError(a, err)
 		}
 	} else if text := strings.TrimSpace(in.Text); text != "" {
-		err = a.sendOnce(ctx, in.Op, room, event.EventMessage, &event.MessageEventContent{
-			MsgType: event.MsgText, Body: shorten(text, 4000), Mentions: &event.Mentions{}})
+		content := &event.MessageEventContent{MsgType: event.MsgText, Body: shorten(text, 4000), Mentions: &event.Mentions{}}
+		if in.Reply {
+			evt, err := a.cli.DB.Event.GetByRowID(a.ctx(ctx), database.EventRowID(in.Msg))
+			if err != nil {
+				return err
+			} else if evt == nil || evt.RoomID != room {
+				return errNotFound
+			}
+			content.RelatesTo = (&event.RelatesTo{}).SetReplyTo(evt.ID)
+			if evt.Sender != a.User {
+				content.Mentions.Add(evt.Sender)
+			}
+		}
+		err = a.sendOnce(ctx, in.Op, room, event.EventMessage, content)
 		if err != nil {
 			return sendError(a, err)
 		}
@@ -890,6 +954,7 @@ func (b *Bridge) apiInbox(w http.ResponseWriter, r *http.Request, a *Account) er
 			quiet := b.hub.isOnline(a.User, "android") || (b.hub.isOnline(a.User, "watch") && b.hub.waitShown(a.User, after, 2*time.Second))
 			for _, in := range msgs {
 				in.Quiet = quiet
+				in.ChatName, in.Sender, in.Text = forWatch(in.ChatName, latin(r)), forWatch(in.Sender, latin(r)), forWatch(in.Text, latin(r))
 			}
 			reply(w, map[string]any{"seq": after, "unread": a.unread(r.Context()), "messages": msgs})
 			return nil

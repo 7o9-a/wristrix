@@ -41,13 +41,17 @@ static const char *const s_strings[2][S_COUNT] = {
     [S_LOADING] = "Loading…", [S_NO_PHONE] = "Can’t reach your phone", [S_OFFLINE] = "No connection to your bridge",
     [S_SIGNED_OUT] = "Please sign in again at", [S_PAIR] = "Type this code at", [S_YOU] = "You", [S_SENDING] = "Sending…",
     [S_SENT] = "Sent", [S_NOT_SENT] = "Not sent\nSelect: try again", [S_NO_CHATS] = "No chats yet",
-    [S_REPLY] = "Reply", [S_REACT] = "React", [S_EMPTY] = "No messages",
+    [S_EMPTY] = "No messages", [S_FAVOURITES] = "Favourites", [S_RECENT] = "Recent", [S_NEW] = "New message",
+    [S_WHO] = "Say a name", [S_SEARCHING] = "Searching…", [S_NOBODY] = "Nobody found\nSelect: try again", [S_CHOOSE] = "To whom?",
+    [S_SPEAK] = "Speak", [S_QUICK] = "Quick reply", [S_ANSWER] = "Answer this", [S_START] = "Select: speak your message",
   },
   {
     [S_LOADING] = "Lädt…", [S_NO_PHONE] = "Handy nicht erreichbar", [S_OFFLINE] = "Keine Verbindung zur Bridge",
     [S_SIGNED_OUT] = "Bitte neu anmelden auf", [S_PAIR] = "Code eingeben auf", [S_YOU] = "Du", [S_SENDING] = "Sendet…",
     [S_SENT] = "Gesendet", [S_NOT_SENT] = "Nicht gesendet\nMitte: nochmal", [S_NO_CHATS] = "Noch keine Chats",
-    [S_REPLY] = "Antworten", [S_REACT] = "Reagieren", [S_EMPTY] = "Keine Nachrichten",
+    [S_EMPTY] = "Keine Nachrichten", [S_FAVOURITES] = "Favoriten", [S_RECENT] = "Zuletzt", [S_NEW] = "Neue Nachricht",
+    [S_WHO] = "Namen sagen", [S_SEARCHING] = "Sucht…", [S_NOBODY] = "Niemand gefunden\nMitte: nochmal", [S_CHOOSE] = "An wen?",
+    [S_SPEAK] = "Sprechen", [S_QUICK] = "Schnellantwort", [S_ANSWER] = "Darauf antworten", [S_START] = "Mitte: Nachricht sprechen",
   },
 };
 
@@ -65,6 +69,7 @@ void set_lang(int lang) {
 #define KEY_HEADER 1
 #define KEY_CHATS 10
 #define PER_KEY 2
+#define MAX_CACHED 20  // an app may keep 4 KB
 
 typedef struct {
   uint8_t version, count, lang;
@@ -103,9 +108,10 @@ void cache_load(void) {
 
 void cache_save(void) {
   CachedChat part[PER_KEY];
-  for (int i = 0; i < g_model.count; i += PER_KEY) {
+  const int count = g_model.count < MAX_CACHED ? g_model.count : MAX_CACHED;
+  for (int i = 0; i < count; i += PER_KEY) {
     memset(part, 0, sizeof(part));
-    for (int j = 0; j < PER_KEY && i + j < g_model.count; j++) {
+    for (int j = 0; j < PER_KEY && i + j < count; j++) {
       const Chat *from = &g_model.chats[i + j];
       part[j].id = from->id;
       part[j].at = from->at;
@@ -115,6 +121,6 @@ void cache_save(void) {
     }
     persist_write_data(KEY_CHATS + i / PER_KEY, part, sizeof(part));
   }
-  const CacheHeader h = {.version = CACHE_VERSION, .count = g_model.count, .lang = s_lang};
+  const CacheHeader h = {.version = CACHE_VERSION, .count = count, .lang = s_lang};
   persist_write_data(KEY_HEADER, &h, sizeof(h));
 }

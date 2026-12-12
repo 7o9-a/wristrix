@@ -66,7 +66,8 @@ async function onSource(request, respond) {
   var lately = Date.now() - Number(localStorage.getItem('notified') || 0) < REPLY_LIKELY_MS;
   var res;
   try {
-    res = await api('GET', 'inbox?after=' + (after === null ? -1 : after) + '&wait=' + (request.first || lately ? 0 : WAIT));
+    res = await api('GET', 'inbox?after=' + (after === null ? -1 : after) + '&wait=' + (request.first || lately ? 0 : WAIT) +
+      (localStorage.getItem('latin') === '' ? '' : '&latin=1'));
   } catch (e) {
     return respond.error('PLUGIN_UNAVAILABLE', e.message);
   }

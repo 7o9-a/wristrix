@@ -32,6 +32,9 @@ var core = new Core({
   later: function (f, ms) { return setTimeout(f, ms); },
   device: names[info.platform] || 'Pebble',
   lang: locale.indexOf('de') === 0 ? 'de' : 'en',
+  messages: info.platform === 'flint' ? 12 : 20,  // MAX_MESSAGES in app.h
+  // Watches set to another language have a language pack with its letters
+  latin: !info.language || /^(en|de|fr|es|it|pt|nl)/.test(info.language),
   send: function (dict, ack, nack) {
     Pebble.sendAppMessage(dict, ack, nack);
   }

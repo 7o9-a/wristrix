@@ -72,7 +72,7 @@ static void prv_present(const Conversation *c) {
 
 // The wearer is in the middle of something: picking a reply, dictating or sending
 static bool prv_busy(void) {
-  return reply_dictating() || (!chat_window_on_top() && !notice_on_top() && chat_window_chat() != -1);
+  return reply_dictating() || find_busy() || (!chat_window_on_top() && !notice_on_top() && chat_window_chat() != -1);
 }
 
 void on_conversation(const Conversation *c) {
@@ -152,6 +152,11 @@ void on_chats(void) {
   list_window_reload();
 }
 
+void on_look(void) {
+  list_window_reload();
+  chat_window_look();
+}
+
 void on_sent(int32_t op, bool ok) {
   reply_done(op, ok);
 }
@@ -159,6 +164,8 @@ void on_sent(int32_t op, bool ok) {
 void on_send_failed(Command cmd) {
   if (cmd == CMD_SEND || cmd == CMD_REACT) {
     reply_unreachable();
+  } else if (cmd == CMD_FIND) {
+    find_unreachable();
   } else if (cmd == CMD_CHAT) {
     chat_window_note(str(S_NO_PHONE));
   }
@@ -179,6 +186,10 @@ int main(void) {
   s_by_message = launch_reason() == APP_LAUNCH_PHONE;
   g_model.status = STATUS_LOADING;
   cache_load();
+  look_load();
+#if defined(PBL_TOUCH)
+  app_touch_navigation_enable(true);  // lists: tap to open, swipe right to go back
+#endif
   comm_init();
   list_window_push();
   if (s_by_message) {
@@ -192,6 +203,7 @@ int main(void) {
 
   cache_save();
   reply_deinit();
+  find_deinit();
   comm_deinit();
   return 0;
 }

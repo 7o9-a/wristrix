@@ -12,6 +12,8 @@ function Core(deps) {
   this.later = deps.later;          // setTimeout
   this.device = deps.device;        // name of the watch, for the list on the web page
   this.lang = deps.lang;
+  this.messages = deps.messages;    // how many of a chat the watch has room for
+  this.latin = deps.latin !== false;  // the watch has only Latin letters
   this.queue = new P.MessageQueue(deps.send);
   this.current = null;              // chat open on the watch
   this.socket = null;
@@ -27,6 +29,7 @@ Core.prototype.server = function () {
 Core.prototype.token = function () { return this.storage.getItem('token') || ''; };
 
 Core.prototype.api = function (method, path, body, callback) {
+  if (method === 'GET' && this.latin) path += (path.indexOf('?') < 0 ? '?' : '&') + 'latin=1';
   this.request(method, this.server() + '/api/' + path, this.token(), body, callback);
 };
 
@@ -101,7 +104,9 @@ Core.prototype.open = function () {
     self.reopens = 0;
     self.lang = res.lang;
     self.storage.setItem('lang', res.lang);  // for the plugin
+    self.storage.setItem('latin', self.latin ? '1' : '');
     self.status(P.Status.OK);
+    self.look();
     if (res.focus) self.showChat(res.focus, true);
     self.queue.push(P.encodeChats(res.chats), 'chats');
     self.connect();
@@ -123,7 +128,7 @@ Core.prototype.showChat = function (chat, incoming) {
   this.current = chat.id;
   this.queue.push(P.encodeOptions(P.Type.QUICK, chat.quick), 'quick');
   this.queue.push(P.encodeOptions(P.Type.REACTIONS, chat.reactions), 'reactions');
-  this.queue.push(P.encodeChat(chat, incoming), 'chat');
+  this.queue.push(P.encodeChat(chat, incoming, this.messages), 'chat');
 };
 
 Core.prototype.loadChat = function (id, incoming) {
@@ -222,7 +227,7 @@ Core.prototype.onAppMessage = function (m) {
       this.loadChat(m.Id, false);
       break;
     case P.Cmd.SEND:
-      this.deliver(m.Id, m.Op, { text: m.Text });
+      this.deliver(m.Id, m.Op, m.Msg ? { text: m.Text, msg: m.Msg, reply: true } : { text: m.Text });
       break;
     case P.Cmd.REACT:
       this.deliver(m.Id, m.Op, { react: m.Text, msg: m.Msg });
@@ -230,10 +235,32 @@ Core.prototype.onAppMessage = function (m) {
     case P.Cmd.READ:
       this.api('POST', 'chats/' + m.Id + '/read', {}, function () {});
       break;
+    case P.Cmd.FIND:
+      this.find(m.Text);
+      break;
     case P.Cmd.SHOWN:
       this.shown(m.Id);
       break;
   }
+};
+
+// Text size: 0 small, 1 medium, 2 large
+Core.prototype.size = function () {
+  var size = parseInt(this.storage.getItem('size'), 10);
+  return size >= 0 && size <= 2 ? size : 1;
+};
+
+Core.prototype.look = function () {
+  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() }], 'look');
+};
+
+Core.prototype.find = function (said) {
+  var self = this;
+  self.api('GET', 'find?q=' + encodeURIComponent(said), null, function (code, res) {
+    var found = code === 200 ? P.encodeFound(res.found) : [{ Type: P.Type.FOUND, Flags: 1, Index: 0, Count: 0, Text: '' }];
+    self.queue.push(found, 'found');
+    if (code !== 200) self.failed(code);
+  });
 };
 
 // --- settings page ---
@@ -249,8 +276,12 @@ Core.prototype.onPageMessage = function (m) {
       this.open();
     }
   }
+  if (m && m.type === 'size') {
+    this.storage.setItem('size', String(m.size));
+    this.look();
+  }
   var known = this.server() !== 'https://bridge' + '.invalid';
-  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang };
+  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang, size: this.size() };
 };
 
 module.exports = { Core: Core };

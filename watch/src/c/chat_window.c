@@ -1,57 +1,204 @@
 #include "app.h"
 
-// One conversation, opened on its newest message. The column on the right says what the buttons do:
-// Select speaks a reply, Up has quick replies, Down has reactions. While there is more text to read
-// in a direction, that button scrolls instead.
+// One conversation. One message is always selected, at first the newest. Up and Down go from message to
+// message, and through the text of a long one. Select answers: it listens at once on the newest message
+// and shows what can be done with an older one. Down on the newest message has the reactions.
+//
+// On a rectangular screen the messages are one long page. On a round one text has to follow the edge, so
+// they are put on pages: as many whole messages as fit, and long ones on several pages.
 
-#define PAD 5
-#if PBL_DISPLAY_WIDTH >= 200
-#define TEXT_FONT FONT_KEY_GOTHIC_28
-#define SMALL_FONT FONT_KEY_GOTHIC_18_BOLD
-#define HEAD_FONT FONT_KEY_GOTHIC_24_BOLD
-#define SMALL_H 22
-#define HEAD_H PBL_IF_ROUND_ELSE(52, 34)
-#define BAR_W PBL_IF_ROUND_ELSE(44, 34)
-#else
-#define TEXT_FONT FONT_KEY_GOTHIC_24
-#define SMALL_FONT FONT_KEY_GOTHIC_14_BOLD
-#define HEAD_FONT FONT_KEY_GOTHIC_18_BOLD
-#define SMALL_H 17
-#define HEAD_H 25
-#define BAR_W 26
-#endif
-#define LEFT PBL_IF_ROUND_ELSE(30, PAD)
-#define FOOT PBL_IF_ROUND_ELSE(44, 0)
-#define GAP 8
+#define HEAD_FONT (BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
+#define HEAD_H PBL_IF_ROUND_ELSE(44, BIG ? 32 : 24)
+#define FOOT PBL_IF_ROUND_ELSE(32, 0)  // lines further down would be too short for long words
+#define VIEW_H (PBL_DISPLAY_HEIGHT - HEAD_H - FOOT)
+#define LEFT 7
+#define SIDE (BIG ? 24 : 19)  // what the buttons do, on the right of a rectangular screen
+#define FLOW 22               // between text and the edge of a round screen
+#define GAP (BIG ? 10 : 7)
 
 static Window *s_window;
-static Layer *s_frame;         // header and button column
-static ScrollLayer *s_scroll;
+static Layer *s_frame;         // header and what the buttons do
+static Layer *s_view;          // not a ScrollLayer: on a touchscreen that takes every touch for itself
 static Layer *s_content;
 static Conversation s_chat;
 static char s_note[64];        // shown instead of messages
-static int16_t s_tops[MAX_MESSAGES + 1];
-static int16_t s_anchor;       // where the newest message is in view
+static bool s_loaded;
+static Animation *s_moving;
+static int16_t s_tops[MAX_MESSAGES], s_heights[MAX_MESSAGES];
+static int s_selected;
 static int16_t s_target;       // where the view is or is scrolling to
 static int16_t s_max;
 static time_t s_shown_s;
 static uint16_t s_shown_ms;
 
-static const Message *prv_react_to(void) {
-  for (int i = s_chat.count - 1; i >= 0; i--) {
-    if (!(s_chat.messages[i].flags & FLAG_OWN)) {
-      return &s_chat.messages[i];
-    }
-  }
+static bool prv_newest(void) {
+  return s_selected == s_chat.count - 1;
+}
+
+static int16_t prv_bottom(int i) {
+  return s_tops[i] + s_heights[i];
+}
+
+// The selected message goes on above or below the screen
+static bool prv_more_above(void) {
+  return s_chat.count && s_tops[s_selected] < s_target;
+}
+
+static bool prv_more_below(void) {
+  return s_chat.count && prv_bottom(s_selected) > s_target + VIEW_H;
+}
+
+// --- layout ---
+
+static int16_t prv_head_h(void) {
+  return look()->small_h + 4;
+}
+
+// Text that follows a round screen. in_page is where it starts below the header when its page is in view.
+static GTextAttributes *prv_flow(int16_t in_page) {
+#if defined(PBL_ROUND)
+  GTextAttributes *flow = graphics_text_attributes_create();
+  graphics_text_attributes_enable_screen_text_flow(flow, FLOW);
+  graphics_text_attributes_enable_paging(flow, GPoint(0, HEAD_H + in_page), GRect(0, HEAD_H, PBL_DISPLAY_WIDTH, VIEW_H));
+  return flow;
+#else
   return NULL;
+#endif
 }
 
-static bool prv_up_scrolls(void) {
-  return s_target != s_anchor && s_target > 0;
+static GRect prv_text_box(int16_t y, int16_t h) {
+  return PBL_IF_ROUND_ELSE(GRect(0, y, PBL_DISPLAY_WIDTH, h), GRect(LEFT, y, PBL_DISPLAY_WIDTH - LEFT - SIDE - 3, h));
 }
 
-static bool prv_down_scrolls(void) {
-  return s_target < s_max;
+static int16_t prv_height(int i, int16_t in_page) {
+  GTextAttributes *flow = prv_flow(in_page + prv_head_h());
+  const GSize size = graphics_text_layout_get_content_size_with_attributes(
+    s_chat.messages[i].text, fonts_get_system_font(look()->text), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
+    PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), flow);
+  if (flow) {
+    graphics_text_attributes_destroy(flow);
+  }
+  return prv_head_h() + size.h + look()->text_h / 5;  // the size leaves out what hangs below the line
+}
+
+#if defined(PBL_ROUND)
+// Puts messages from..to on one page, from y on. Returns where they end.
+static int16_t prv_stack(int from, int to, int16_t y) {
+  for (int i = from; i <= to; i++) {
+    s_tops[i] = y;
+    s_heights[i] = prv_height(i, y);
+    y += s_heights[i] + GAP;
+  }
+  return y - GAP;
+}
+
+static void prv_layout(void) {
+  // From the newest message back, so that its page is as full as possible. Pages are counted from the end.
+  int pages = 0;
+  static uint8_t s_page[MAX_MESSAGES];
+  for (int last = s_chat.count - 1; last >= 0;) {
+    int first = last;
+    const int16_t alone = prv_stack(last, last, 4);
+    if (alone > VIEW_H) {
+      pages += (alone + VIEW_H - 1) / VIEW_H;
+    } else {
+      while (first > 0 && prv_stack(first - 1, last, 0) <= VIEW_H) {
+        first--;
+      }
+      // In the middle, where the screen is wide. That changes the heights, so try again if it got too long.
+      const int16_t end = prv_stack(first, last, 0);
+      for (int16_t y = (VIEW_H - end) / 2; y >= 0; y -= 6) {
+        if (prv_stack(first, last, y) <= VIEW_H || y < 6) {
+          break;
+        }
+      }
+      if (prv_bottom(last) > VIEW_H) {
+        prv_stack(first, last, 0);
+      }
+      pages++;
+    }
+    for (int i = first; i <= last; i++) {
+      s_page[i] = pages;
+    }
+    last = first - 1;
+  }
+  for (int i = 0; i < s_chat.count; i++) {
+    s_tops[i] += (pages - s_page[i]) * VIEW_H;
+  }
+  s_max = pages ? (pages - 1) * VIEW_H : 0;
+}
+#else
+static void prv_layout(void) {
+  int16_t y = 2;
+  for (int i = 0; i < s_chat.count; i++) {
+    s_tops[i] = y;
+    s_heights[i] = prv_height(i, 0);
+    y += s_heights[i] + GAP;
+  }
+  s_max = y > VIEW_H ? y - VIEW_H : 0;
+}
+#endif
+
+static void prv_moved(Animation *animation, bool finished, void *context) {
+  if (animation == s_moving) {
+    s_moving = NULL;
+  }
+}
+
+static void prv_move(int16_t y, bool animated) {
+  if (s_moving) {
+    animation_unschedule(s_moving);
+    s_moving = NULL;
+  }
+  GRect frame = layer_get_frame(s_content);
+  if (frame.origin.y == -y) {
+    return;
+  }
+  frame.origin.y = -y;
+  PropertyAnimation *move = animated ? property_animation_create_layer_frame(s_content, NULL, &frame) : NULL;
+  if (!move) {
+    layer_set_frame(s_content, frame);
+    return;
+  }
+  s_moving = property_animation_get_animation(move);
+  animation_set_duration(s_moving, 180);
+  animation_set_curve(s_moving, AnimationCurveEaseOut);
+  animation_set_handlers(s_moving, (AnimationHandlers){.stopped = prv_moved}, NULL);
+  animation_schedule(s_moving);
+}
+
+static void prv_scroll_to(int16_t y, bool animated) {
+  s_target = y < 0 ? 0 : y > s_max ? s_max : y;
+  prv_move(s_target, animated);
+  layer_mark_dirty(s_frame);
+  layer_mark_dirty(s_content);
+}
+
+static void prv_show_selected(bool from_below, bool animated) {
+  if (!s_chat.count) {
+    prv_scroll_to(0, false);
+    return;
+  }
+  const int16_t top = s_tops[s_selected], bottom = prv_bottom(s_selected);
+#if defined(PBL_ROUND)
+  prv_scroll_to((from_below ? bottom - 1 : top) / VIEW_H * VIEW_H, animated);
+#else
+  int16_t y = s_target;
+  if (bottom - top > VIEW_H) {
+    y = from_below ? bottom - VIEW_H : top;
+  } else if (top < y) {
+    y = top;
+  } else if (bottom > y + VIEW_H) {
+    y = bottom - VIEW_H + 2;
+  }
+  prv_scroll_to(y, animated);
+#endif
+}
+
+static void prv_relayout(void) {
+  prv_layout();
+  prv_move(s_target, false);
+  layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + VIEW_H));
 }
 
 // --- drawing ---
@@ -62,12 +209,6 @@ static void prv_icon_mic(GContext *ctx, GPoint c, int u) {
                     DEG_TO_TRIGANGLE(265));
   graphics_draw_line(ctx, GPoint(c.x, c.y + u), GPoint(c.x, c.y + u + 3));
   graphics_draw_line(ctx, GPoint(c.x - u / 2, c.y + u + 4), GPoint(c.x + u / 2, c.y + u + 4));
-}
-
-static void prv_icon_lines(GContext *ctx, GPoint c, int u) {
-  for (int i = -1; i <= 1; i++) {
-    graphics_draw_line(ctx, GPoint(c.x - u, c.y + i * u * 2 / 3), GPoint(c.x + (i == 1 ? 0 : u), c.y + i * u * 2 / 3));
-  }
 }
 
 static void prv_icon_smile(GContext *ctx, GPoint c, int u) {
@@ -84,126 +225,120 @@ static void prv_icon_arrow(GContext *ctx, GPoint c, int u, int direction) {
   graphics_draw_line(ctx, GPoint(c.x + u, c.y - direction * u / 2), GPoint(c.x, c.y + direction * u / 2));
 }
 
+// What the button next to it does
+static void prv_draw_hint(GContext *ctx, GPoint c, int r) {
+  graphics_context_set_fill_color(ctx, ACCENT);
+  graphics_fill_circle(ctx, c, r);
+  graphics_context_set_stroke_color(ctx, GColorWhite);
+  graphics_context_set_fill_color(ctx, GColorWhite);
+}
+
+static void prv_icon_more(GContext *ctx, GPoint c, int u) {
+  for (int i = -1; i <= 1; i++) {
+    graphics_fill_circle(ctx, GPoint(c.x, c.y + i * u), BIG ? 2 : 1);
+  }
+}
+
 static void prv_draw_frame(Layer *layer, GContext *ctx) {
   const GRect b = layer_get_bounds(layer);
   graphics_context_set_fill_color(ctx, ACCENT);
-#if defined(PBL_ROUND)
-  // Cover what scrolls out of the text area, then the button column as part of a large circle
-  graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, GRect(0, 0, b.size.w, HEAD_H), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(0, b.size.h - FOOT, b.size.w, FOOT), 0, GCornerNone);
-  graphics_context_set_fill_color(ctx, ACCENT);
-  graphics_fill_circle(ctx, GPoint(b.size.w - BAR_W + b.size.w / 2, b.size.h / 2), b.size.w / 2);
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGreen, GColorBlack));
-  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(62, 16, b.size.w - 124, 30),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  const int dy = 42;
-#else
-  graphics_fill_rect(ctx, GRect(0, 0, b.size.w, HEAD_H), 0, GCornerNone);
-  graphics_fill_rect(ctx, GRect(b.size.w - BAR_W, 0, BAR_W, b.size.h), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(PAD, BIG ? 0 : -1, b.size.w - BAR_W - PAD, HEAD_H),
+#if defined(PBL_ROUND)
+  const int16_t inset = round_inset(15, 40) + 4;
+  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(inset, 9, b.size.w - 2 * inset, 30),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  const GPoint select = GPoint(b.size.w + 4, b.size.h / 2), down = GPoint(b.size.w - 23, b.size.h - 40);  // where the buttons are
+  const int r = 26, u = 6;
+  const GPoint mic = GPoint(b.size.w - 11, select.y - 1), smile = GPoint(b.size.w - 38, b.size.h - 53);
+#else
+  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(LEFT, BIG ? -1 : -2, b.size.w - 2 * LEFT, HEAD_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  const int dy = b.size.h * 3 / 10;
+  const int r = SIDE, u = BIG ? 6 : 5;
+  const GPoint select = GPoint(b.size.w + SIDE / 4, HEAD_H + VIEW_H / 2), down = GPoint(select.x, b.size.h - SIDE - 6);
+  const GPoint mic = GPoint(b.size.w - SIDE * 2 / 5, select.y - 1), smile = GPoint(mic.x, down.y);
 #endif
+  if (!s_chat.count && !s_loaded) {
+    return;
+  }
+  prv_draw_hint(ctx, select, r);
+  graphics_context_set_stroke_width(ctx, BIG ? 3 : 1);
+  if (!s_chat.count || prv_newest()) {
+    prv_icon_mic(ctx, mic, u);
+  } else {
+    prv_icon_more(ctx, mic, u);
+  }
   if (!s_chat.count) {
     return;
   }
-  const int u = BIG ? 8 : 6;
-  const GPoint c = GPoint(b.size.w - BAR_W / 2 + PBL_IF_ROUND_ELSE(1, 0), b.size.h / 2);
-  graphics_context_set_stroke_color(ctx, GColorWhite);
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_context_set_stroke_width(ctx, BIG ? 3 : 2);
-  const GPoint up = GPoint(c.x + PBL_IF_ROUND_ELSE(2, 0), c.y - dy), down = GPoint(up.x, c.y + dy);
-  if (prv_up_scrolls()) {
-    prv_icon_arrow(ctx, up, u, -1);
+  if (prv_more_below() || !prv_newest()) {
+    graphics_context_set_stroke_color(ctx, ACCENT);
+    graphics_context_set_stroke_width(ctx, BIG ? 3 : 2);
+    prv_icon_arrow(ctx, PBL_IF_ROUND_ELSE(GPoint(b.size.w / 2, b.size.h - 14), smile), u, 1);
   } else {
-    prv_icon_lines(ctx, up, u);
-  }
-  prv_icon_mic(ctx, c, u);
-  if (prv_down_scrolls()) {
-    prv_icon_arrow(ctx, down, u, 1);
-  } else if (prv_react_to()) {
-    graphics_context_set_stroke_width(ctx, BIG ? 2 : 1);
-    prv_icon_smile(ctx, down, u);
+    prv_draw_hint(ctx, down, r);
+    graphics_context_set_stroke_width(ctx, 1);
+    prv_icon_smile(ctx, smile, u);
   }
 }
 
-static int16_t prv_text_width(void) {
-  return PBL_DISPLAY_WIDTH - LEFT - BAR_W - PAD - PBL_IF_ROUND_ELSE(6, 0);
-}
-
-static int16_t prv_text_height(const char *text) {
-  return graphics_text_layout_get_content_size(text, fonts_get_system_font(TEXT_FONT), GRect(0, 0, prv_text_width(), 2000),
-                                               GTextOverflowModeWordWrap, GTextAlignmentLeft).h;
+static void prv_draw_message(GContext *ctx, int i) {
+  const Message *m = &s_chat.messages[i];
+  const bool own = m->flags & FLAG_OWN, selected = i == s_selected;
+  const int16_t y = s_tops[i], head = prv_head_h();
+  const GTextAlignment align = PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft);
+  const GColor color = PBL_IF_COLOR_ELSE(own ? GColorDarkGray : GColorDarkGreen, GColorBlack);
+  char line[SENDER_LEN + 16], when[12];
+  format_time(when, sizeof(when), m->at);
+  if (!own && (s_chat.flags & FLAG_DM)) {
+    snprintf(line, sizeof(line), "%s", when);
+  } else {
+    // No room for a name and the time on the small screen
+    snprintf(line, sizeof(line), "%s  %s", own ? str(S_YOU) : m->sender, own || BIG ? when : "");
+  }
+  GFont font = fonts_get_system_font(look()->small);
+#if defined(PBL_ROUND)
+  const int16_t on_screen = HEAD_H + y % VIEW_H, inset = round_inset(on_screen, on_screen + head) + 12;
+#else
+  const int16_t inset = LEFT;
+#endif
+  GRect box = GRect(inset, y, PBL_IF_ROUND_ELSE(PBL_DISPLAY_WIDTH - 2 * inset, PBL_DISPLAY_WIDTH - LEFT - SIDE - 8), look()->small_h);
+  if (selected) {
+    const GSize size = graphics_text_layout_get_content_size(line, font, box, GTextOverflowModeTrailingEllipsis, align);
+    const int16_t w = size.w + 14;
+    graphics_context_set_fill_color(ctx, color);
+    graphics_fill_rect(ctx, GRect(PBL_IF_ROUND_ELSE((PBL_DISPLAY_WIDTH - w) / 2, 0), y, w, head), head / 2,
+                       PBL_IF_ROUND_ELSE(GCornersAll, GCornersRight));
+#if !defined(PBL_ROUND)
+    graphics_fill_rect(ctx, GRect(0, y, 3, s_heights[i]), 0, GCornerNone);
+#endif
+  }
+  graphics_context_set_text_color(ctx, selected ? GColorWhite : color);
+  box.origin.y -= look()->small_h / 10;
+  graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
+  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(own && !selected ? GColorDarkGray : GColorBlack, GColorBlack));
+  GTextAttributes *flow = prv_flow(y % VIEW_H + head);
+  graphics_draw_text(ctx, m->text, fonts_get_system_font(look()->text), prv_text_box(y + head - 2, s_heights[i] + look()->text_h),
+                     GTextOverflowModeWordWrap, align, flow);
+  if (flow) {
+    graphics_text_attributes_destroy(flow);
+  }
 }
 
 static void prv_draw_content(Layer *layer, GContext *ctx) {
-  const int16_t w = prv_text_width();
-  const int16_t view = layer_get_bounds(scroll_layer_get_layer(s_scroll)).size.h;
-  const int16_t top = -scroll_layer_get_content_offset(s_scroll).y;
-  graphics_context_set_text_color(ctx, GColorBlack);
+  const int16_t top = -layer_get_frame(layer).origin.y;
   if (!s_chat.count) {
-    graphics_draw_text(ctx, s_note, fonts_get_system_font(TEXT_FONT), GRect(LEFT, 4, w, view), GTextOverflowModeWordWrap,
-                       GTextAlignmentLeft, NULL);
+    const int16_t h = 3 * look()->title_h + 6, inset = PBL_IF_ROUND_ELSE(34, SIDE + 6);
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, s_note, fonts_get_system_font(look()->title),
+                       GRect(inset, (VIEW_H - h) / 2 - 4, PBL_DISPLAY_WIDTH - 2 * inset, h), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
   }
   for (int i = 0; i < s_chat.count; i++) {
-    if (s_tops[i + 1] < top || s_tops[i] > top + view) {
-      continue;
+    if (prv_bottom(i) >= top && s_tops[i] <= top + VIEW_H) {
+      prv_draw_message(ctx, i);
     }
-    const Message *m = &s_chat.messages[i];
-    char line[SENDER_LEN + 16], when[12];
-    format_time(when, sizeof(when), m->at);
-    if (m->flags & FLAG_OWN) {
-      snprintf(line, sizeof(line), "%s  %s", str(S_YOU), when);
-    } else if (s_chat.flags & FLAG_DM) {
-      snprintf(line, sizeof(line), "%s", when);
-    } else {
-      // No room for both on the small screen
-      snprintf(line, sizeof(line), "%s  %s", m->sender, BIG ? when : "");
-    }
-    graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(m->flags & FLAG_OWN ? GColorDarkGray : GColorDarkGreen, GColorBlack));
-    graphics_draw_text(ctx, line, fonts_get_system_font(SMALL_FONT), GRect(LEFT, s_tops[i], w, SMALL_H),
-                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-    graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(m->flags & FLAG_OWN ? GColorDarkGray : GColorBlack, GColorBlack));
-    graphics_draw_text(ctx, m->text, fonts_get_system_font(TEXT_FONT),
-                       GRect(LEFT, s_tops[i] + SMALL_H - 6, w, s_tops[i + 1] - s_tops[i]), GTextOverflowModeWordWrap,
-                       GTextAlignmentLeft, NULL);
   }
-}
-
-// --- scrolling ---
-
-static void prv_scroll_to(int16_t y, bool animated) {
-  s_target = y < 0 ? 0 : y > s_max ? s_max : y;
-  scroll_layer_set_content_offset(s_scroll, GPoint(0, -s_target), animated);
-  layer_mark_dirty(s_frame);
-}
-
-static void prv_layout(void) {
-  int16_t y = 2;
-  for (int i = 0; i < s_chat.count; i++) {
-    s_tops[i] = y;
-    y += SMALL_H - 6 + prv_text_height(s_chat.messages[i].text) + GAP;
-  }
-  s_tops[s_chat.count] = y;
-  const int16_t view = layer_get_bounds(scroll_layer_get_layer(s_scroll)).size.h;
-  const int16_t newest = s_chat.count ? s_tops[s_chat.count - 1] - 2 : 0;
-  s_max = y > view ? y - view : 0;
-  // A new message starts at the top of the screen, even if it is short
-  if (s_chat.flags & FLAG_INCOMING && s_max < newest) {
-    s_max = newest;
-  }
-  s_anchor = s_max < newest ? s_max : newest;
-  layer_set_frame(s_content, GRect(0, 0, PBL_DISPLAY_WIDTH, s_max + view));
-  scroll_layer_set_content_size(s_scroll, GSize(PBL_DISPLAY_WIDTH, s_max + view));
-  prv_scroll_to(s_anchor, false);
-  layer_mark_dirty(s_content);
-}
-
-static int16_t prv_page(void) {
-  return layer_get_bounds(scroll_layer_get_layer(s_scroll)).size.h * 2 / 3;
 }
 
 // --- buttons ---
@@ -216,21 +351,23 @@ static bool prv_too_soon(void) {
   return (s - s_shown_s) * 1000 + ms - s_shown_ms < 500;
 }
 
-static void prv_select(ClickRecognizerRef ref, void *context) {
-  activity();
-  if (s_chat.count && !prv_too_soon()) {
-    reply_dictate(s_chat.id);
+static void prv_actions(void) {
+  actions_window_push(s_chat.id, s_chat.messages[s_selected].id, prv_newest());
+}
+
+static void prv_answer(void) {
+  if (s_chat.count && !prv_newest()) {
+    prv_actions();
+  } else if (s_chat.count || s_loaded) {
+    reply_dictate(s_chat.id, 0);
   }
 }
 
-static int32_t s_picked_chat, s_picked_message;
-
-static void prv_quick_picked(const char *text) {
-  reply_text(s_picked_chat, text);
-}
-
-static void prv_reaction_picked(const char *emoji) {
-  reply_react(s_picked_chat, s_picked_message, emoji);
+static void prv_select(ClickRecognizerRef ref, void *context) {
+  activity();
+  if (!prv_too_soon()) {
+    prv_answer();
+  }
 }
 
 static void prv_up(ClickRecognizerRef ref, void *context) {
@@ -238,12 +375,12 @@ static void prv_up(ClickRecognizerRef ref, void *context) {
   if (!s_chat.count || prv_too_soon()) {
     return;
   }
-  if (prv_up_scrolls()) {
-    int16_t y = s_target - prv_page();
-    prv_scroll_to(s_target > s_anchor && y < s_anchor ? s_anchor : y, true);
-  } else if (g_model.quick.count) {
-    s_picked_chat = s_chat.id;
-    options_window_push(&g_model.quick, false, prv_quick_picked);
+  if (prv_more_above()) {
+    const int16_t y = s_target - PBL_IF_ROUND_ELSE(VIEW_H, VIEW_H * 2 / 3);
+    prv_scroll_to(PBL_IF_ROUND_ELSE(y, y < s_tops[s_selected] ? s_tops[s_selected] : y), true);
+  } else if (s_selected > 0) {
+    s_selected--;
+    prv_show_selected(true, true);
   }
 }
 
@@ -252,24 +389,17 @@ static void prv_down(ClickRecognizerRef ref, void *context) {
   if (!s_chat.count || prv_too_soon()) {
     return;
   }
-  const Message *m = prv_react_to();
-  if (prv_down_scrolls()) {
-    int16_t y = s_target + prv_page();
-    prv_scroll_to(s_target < s_anchor && y > s_anchor ? s_anchor : y, true);
-  } else if (m && g_model.reactions.count) {
-    s_picked_chat = s_chat.id;
-    s_picked_message = m->id;
-    options_window_push(&g_model.reactions, true, prv_reaction_picked);
+  if (prv_more_below()) {
+    prv_scroll_to(s_target + PBL_IF_ROUND_ELSE(VIEW_H, VIEW_H * 2 / 3), true);
+  } else if (!prv_newest()) {
+    s_selected++;
+    prv_show_selected(false, true);
+  } else if (!click_recognizer_is_repeating(ref)) {
+    prv_actions();
   }
 }
 
-// Holding Up goes back to older messages
-static void prv_older(ClickRecognizerRef ref, void *context) {
-  activity();
-  prv_scroll_to(s_target - prv_page(), true);
-}
-
-static void prv_back(ClickRecognizerRef ref, void *context) {
+static void prv_go_back(void) {
   if (opened_by_message()) {
     leave();
   } else {
@@ -277,40 +407,173 @@ static void prv_back(ClickRecognizerRef ref, void *context) {
   }
 }
 
+static void prv_back(ClickRecognizerRef ref, void *context) {
+  prv_go_back();
+}
+
 static void prv_clicks(void *context) {
   window_single_click_subscribe(BUTTON_ID_SELECT, prv_select);
-  window_single_click_subscribe(BUTTON_ID_UP, prv_up);
-  window_single_click_subscribe(BUTTON_ID_DOWN, prv_down);
+  window_single_repeating_click_subscribe(BUTTON_ID_UP, 250, prv_up);
+  window_single_repeating_click_subscribe(BUTTON_ID_DOWN, 250, prv_down);
   window_single_click_subscribe(BUTTON_ID_BACK, prv_back);
-  window_long_click_subscribe(BUTTON_ID_UP, 500, prv_older, NULL);
 }
+
+// --- touch ---
+
+#if defined(PBL_TOUCH)
+static int16_t s_pan_from;
+
+static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
+  if (event != RecognizerEvent_Completed) {
+    return;
+  }
+  activity();
+  if (prv_too_soon()) {
+    return;
+  }
+  const GPoint p = tap_recognizer_get_tap_point(recognizer);
+  if (p.x > PBL_DISPLAY_WIDTH - 40 && abs(p.y - (HEAD_H + VIEW_H / 2)) < 30) {
+    prv_answer();
+    return;
+  }
+  if (!s_chat.count) {
+    return;
+  }
+  const bool corner = PBL_IF_ROUND_ELSE(p.x > PBL_DISPLAY_WIDTH - 62 && p.y > PBL_DISPLAY_HEIGHT - 76,
+                                        p.x > PBL_DISPLAY_WIDTH - 40 && p.y > PBL_DISPLAY_HEIGHT - 60);
+  if (corner && prv_newest() && !prv_more_below()) {
+    prv_actions();
+    return;
+  }
+  const int16_t y = p.y - HEAD_H + s_target;
+  for (int i = 0; p.y >= HEAD_H && i < s_chat.count; i++) {
+    if (y >= s_tops[i] - GAP / 2 && y < prv_bottom(i) + GAP / 2) {
+      s_selected = i;
+      layer_mark_dirty(s_content);
+      layer_mark_dirty(s_frame);
+      prv_actions();
+      return;
+    }
+  }
+}
+
+// The finger decides what is in view, so select something there
+static void prv_select_visible(void) {
+  if (s_chat.count && s_target == s_max && s_pan_from < s_max) {
+    s_selected = s_chat.count - 1;  // back at the end, where Select answers at once
+    return;
+  }
+  if (!s_chat.count || (prv_bottom(s_selected) > s_target + 8 && s_tops[s_selected] < s_target + VIEW_H - prv_head_h())) {
+    return;
+  }
+  const bool up = s_tops[s_selected] >= s_target;
+  for (int n = 0; n < s_chat.count; n++) {
+    const int i = up ? s_chat.count - 1 - n : n;
+    if (up ? prv_bottom(i) <= s_target + VIEW_H || s_tops[i] <= s_target : s_tops[i] >= s_target || prv_bottom(i) >= s_target + VIEW_H) {
+      s_selected = i;
+      break;
+    }
+  }
+}
+
+static void prv_panned(const Recognizer *recognizer, RecognizerEvent event) {
+  const int16_t dy = pan_recognizer_get_delta_since_start(recognizer).y;
+  switch (event) {
+    case RecognizerEvent_Started:
+      activity();
+      s_pan_from = s_target;
+      break;
+    case RecognizerEvent_Updated:
+      prv_move(s_pan_from - dy < 0 ? 0 : s_pan_from - dy > s_max ? s_max : s_pan_from - dy, false);
+      break;
+    case RecognizerEvent_Completed: {
+      const int16_t speed = pan_recognizer_get_velocity(recognizer).y;
+#if defined(PBL_ROUND)
+      const int pages = dy + speed / 4 > VIEW_H / 4 ? -1 : dy + speed / 4 < -VIEW_H / 4 ? 1 : 0;
+      prv_scroll_to(s_pan_from + pages * VIEW_H, true);
+#else
+      prv_scroll_to(s_pan_from - dy - speed / 4, true);
+#endif
+      prv_select_visible();
+      break;
+    }
+    default:
+      prv_scroll_to(s_pan_from, true);
+      break;
+  }
+}
+
+static void prv_swiped(const Recognizer *recognizer, RecognizerEvent event) {
+  if (event == RecognizerEvent_Completed) {
+    prv_go_back();
+  }
+}
+
+// Recognizers that were there during the touch that brought this screen up would miss the next one. So
+// there are fresh ones each time, once that touch is over.
+static Recognizer *s_touch[3];
+static AppTimer *s_touch_timer;
+
+static void prv_listen_to_touch(void *data) {
+  s_touch_timer = NULL;
+  for (int i = 0; i < 3; i++) {
+    if (s_touch[i]) {
+      window_detach_recognizer(s_window, s_touch[i]);
+      recognizer_destroy(s_touch[i]);
+    }
+    s_touch[i] = i == 0   ? tap_recognizer_create(prv_tapped, NULL)
+                 : i == 1 ? pan_recognizer_create(prv_panned, NULL, PanAxis_Vertical)
+                          : swipe_recognizer_create(prv_swiped, NULL, SwipeDirection_Right);
+    window_attach_recognizer(s_window, s_touch[i]);
+  }
+}
+#endif
 
 // --- window ---
 
 static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
-  s_scroll = scroll_layer_create(GRect(0, HEAD_H, b.size.w, b.size.h - HEAD_H - FOOT));
-  scroll_layer_set_shadow_hidden(s_scroll, true);
-  s_content = layer_create(GRect(0, 0, b.size.w, b.size.h));
+  s_view = layer_create(GRect(0, HEAD_H, b.size.w, VIEW_H));
+  s_content = layer_create(GRect(0, 0, b.size.w, VIEW_H));
   layer_set_update_proc(s_content, prv_draw_content);
-  scroll_layer_add_child(s_scroll, s_content);
-  layer_add_child(root, scroll_layer_get_layer(s_scroll));
+  layer_add_child(s_view, s_content);
+  layer_add_child(root, s_view);
   s_frame = layer_create(b);
   layer_set_update_proc(s_frame, prv_draw_frame);
   layer_add_child(root, s_frame);
   window_set_click_config_provider(window, prv_clicks);
-  prv_layout();
+#if defined(PBL_TOUCH)
+  window_set_touch_bridge_disabled(window, true);  // a tap means the message under the finger here
+#endif
+  prv_relayout();
+  prv_show_selected(false, false);
 }
 
 static void prv_appear(Window *window) {
+#if defined(PBL_TOUCH)
+  if (!s_touch_timer) {
+    s_touch_timer = app_timer_register(100, prv_listen_to_touch, NULL);
+  }
+#endif
   on_chat_visible();
 }
 
 static void prv_unload(Window *window) {
+#if defined(PBL_TOUCH)
+  if (s_touch_timer) {
+    app_timer_cancel(s_touch_timer);
+    s_touch_timer = NULL;
+  }
+  memset(s_touch, 0, sizeof(s_touch));  // the window destroys them
+#endif
+  if (s_moving) {
+    animation_unschedule(s_moving);
+    s_moving = NULL;
+  }
   layer_destroy(s_frame);
   layer_destroy(s_content);
-  scroll_layer_destroy(s_scroll);
+  layer_destroy(s_view);
   window_destroy(window);
   s_window = NULL;
   s_chat.id = -1;
@@ -322,7 +585,8 @@ static void prv_push(void) {
     window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .appear = prv_appear, .unload = prv_unload});
     window_stack_push(s_window, true);
   } else {
-    prv_layout();
+    prv_relayout();
+    prv_show_selected(false, false);
   }
 }
 
@@ -330,31 +594,56 @@ void chat_window_open(int32_t id, const char *name) {
   s_chat.id = id;
   s_chat.flags = 0;
   s_chat.count = 0;
+  s_selected = 0;
+  s_target = 0;
+  s_loaded = false;
   utf8_copy(s_chat.name, name, sizeof(s_chat.name));
   utf8_copy(s_note, str(S_LOADING), sizeof(s_note));
   prv_push();
 }
 
 void chat_window_show(const Conversation *c) {
-  if (!s_window || s_chat.id != c->id) {
+  const bool same = s_window && s_chat.id == c->id;
+  if (!same) {
     time_ms(&s_shown_s, &s_shown_ms);
   }
-  // Keep the reading position when the same messages come again, e.g. with a new reaction
-  const bool same = s_window && s_chat.id == c->id && s_chat.count && c->count &&
-                    s_chat.messages[s_chat.count - 1].id == c->messages[c->count - 1].id;
-  const int16_t y = s_target;
-  const uint8_t incoming = same ? s_chat.flags & FLAG_INCOMING : 0;
+  // Somebody reading older messages stays there when something new comes in
+  const bool reading = same && s_chat.count && (!prv_newest() || (c->count && c->messages[c->count - 1].id == s_chat.messages[s_selected].id));
+  const int32_t selected = reading ? s_chat.messages[s_selected].id : -1;
+  const int16_t offset = reading ? s_target - s_tops[s_selected] : 0;
   s_chat = *c;
-  s_chat.flags |= incoming;
-  utf8_copy(s_note, str(S_EMPTY), sizeof(s_note));
+  s_loaded = true;
+  s_selected = c->count ? c->count - 1 : 0;
+  bool found = false;
+  for (int i = 0; reading && i < c->count; i++) {
+    if (c->messages[i].id == selected) {
+      s_selected = i;
+      found = true;
+    }
+  }
+  utf8_copy(s_note, str(c->flags & FLAG_DM ? S_START : S_EMPTY), sizeof(s_note));
+  if (!found) {
+    s_target = 0;
+  }
   prv_push();
-  if (same) {
-    prv_scroll_to(y, false);
+  if (found && window_is_loaded(s_window)) {
+    const int16_t y = s_tops[s_selected] + offset;
+    prv_scroll_to(PBL_IF_ROUND_ELSE((y < 0 ? 0 : y + VIEW_H / 2) / VIEW_H * VIEW_H, y), false);
+    if (s_heights[s_selected] <= VIEW_H) {
+      prv_show_selected(false, false);
+    }
+  }
+}
+
+void chat_window_look(void) {
+  if (s_window && window_is_loaded(s_window)) {
+    prv_relayout();
+    prv_show_selected(false, false);
   }
 }
 
 void chat_window_note(const char *text) {
-  if (s_window && !s_chat.count) {
+  if (s_window && !s_chat.count && !s_loaded) {
     utf8_copy(s_note, text, sizeof(s_note));
     layer_mark_dirty(s_content);
   }

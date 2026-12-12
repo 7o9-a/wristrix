@@ -14,7 +14,7 @@ function setup(routes, stored) {
     request(method, url, token, body, cb) {
       const key = method + ' ' + url.replace('https://bridge.invalid/api/', '');
       t.requests.push({ key, token, body: body && Object.assign({}, body) });
-      const r = routes[key];
+      const r = key in routes ? routes[key] : routes[key.replace(/[?&]latin=1$/, '')];
       const res = typeof r === 'function' ? r(body) : r;
       setImmediate(() => cb(...(res || [404, {}])));
     },
@@ -48,7 +48,7 @@ test('shows a code, then opens once the code was entered', async () => {
   linked = true;
   t.runTimers(); await t.settle();
   assert.equal(t.data.token, 'tok');
-  assert.deepEqual(t.types().slice(1), [P.Type.STATUS, P.Type.CHATS]);
+  assert.deepEqual(t.types().slice(1), [P.Type.STATUS, P.Type.LOOK, P.Type.CHATS]);
   assert.equal(t.sent[1].Lang, 1);
 });
 
@@ -56,9 +56,9 @@ test('puts the new message in front and reports it as shown', async () => {
   const t = setup({ 'GET open': [200, { lang: 'en', focus: chat, chats: [] }], 'GET chats/7': [200, chat], 'GET chats': [200, { chats: [] }] }, { token: 'tok' });
   t.core.open();
   await t.settle();
-  assert.deepEqual(t.types(), [P.Type.STATUS, P.Type.QUICK, P.Type.REACTIONS, P.Type.CHAT, P.Type.MESSAGES, P.Type.CHATS]);
-  assert.equal(t.sent[3].Flags, P.Flag.DM | P.Flag.INCOMING);
-  assert.equal(t.sent[4].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1e');
+  assert.deepEqual(t.types(), [P.Type.STATUS, P.Type.LOOK, P.Type.QUICK, P.Type.REACTIONS, P.Type.CHAT, P.Type.MESSAGES, P.Type.CHATS]);
+  assert.equal(t.sent[4].Flags, P.Flag.DM | P.Flag.INCOMING);
+  assert.equal(t.sent[5].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1e');
   const ws = t.sockets[0];
   assert.equal(ws.url, 'wss://bridge.invalid/api/ws');
   ws.onopen();
@@ -115,8 +115,38 @@ test('long texts are cut at characters and split into small messages', () => {
   const out = P.encodeChat(many, false);
   for (const m of out) assert.ok(P.utf8Length(m.Text) <= P.CHUNK_BYTES);
   const records = out.slice(1).flatMap(m => m.Text.split('\x1e').filter(Boolean));
-  assert.equal(records.length, 12);
+  assert.equal(records.length, 20);
   assert.equal(records.at(-1).split('\x1f')[0], '29');
   assert.ok(P.utf8Length(records[0].split('\x1f')[4]) < 600);
   assert.ok(!records[0].includes('�'));
+});
+
+test('finds people, answers one message and passes on the text size', async () => {
+  const t = setup({
+    'GET find?q=Clara%20S&latin=1': [200, { found: [{ id: 9, name: 'Clara', detail: 'New chat · @clara:x' }] }],
+    'GET find?q=Ben&latin=1': [0, {}],
+    'POST chats/7/send': [200, { ok: true }]
+  }, { token: 'tok' });
+  t.core.onAppMessage({ Type: P.Cmd.FIND, Text: 'Clara S' });
+  await t.settle();
+  assert.deepEqual(t.sent, [{ Type: P.Type.FOUND, Index: 0, Count: 1, Text: '9\x1fClara\x1fNew chat · @clara:x\x1e' }]);
+  t.core.onAppMessage({ Type: P.Cmd.FIND, Text: 'Ben' });
+  await t.settle();
+  assert.equal(t.sent[1].Flags, 1);
+  t.core.onAppMessage({ Type: P.Cmd.SEND, Id: 7, Op: 3, Msg: 12, Text: 'Yes' });
+  t.core.onAppMessage({ Type: P.Cmd.SEND, Id: 7, Op: 4, Msg: 0, Text: 'No' });
+  await t.settle();
+  assert.deepEqual(t.requests.slice(2).map(r => r.body), [{ text: 'Yes', msg: 12, reply: true, op: 'watch-3' }, { text: 'No', op: 'watch-4' }]);
+  assert.equal(t.core.onPageMessage({ type: 'get' }).size, 1);
+  assert.equal(t.core.onPageMessage({ type: 'size', size: 2 }).size, 2);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 2 });
+});
+
+test('marks favourites and leaves out what does not fit on a small watch', () => {
+  const text = P.encodeChats([{ id: 1, fav: true, unread: 1, at: 0, name: 'A', preview: '' }])[0].Text;
+  assert.equal(text.split('\x1f')[1], String(P.Flag.FAVOURITE | P.Flag.UNREAD));
+  const many = Object.assign({}, chat, { messages: Array.from({ length: 20 }, (_, i) => ({ id: i, sender: 'B', text: 'x', at: 0 })) });
+  assert.equal(P.encodeChat(many, false, 12)[1].Count, 12);
+  assert.equal(P.encodeChat(many, false)[1].Count, 20);
 });

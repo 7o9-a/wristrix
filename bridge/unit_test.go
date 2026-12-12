@@ -143,3 +143,66 @@ func TestSecretsNeedTheirKey(t *testing.T) {
 		t.Error("readable with another master key")
 	}
 }
+
+func TestForWatch(t *testing.T) {
+	for in, want := range map[string]string{
+		"Grüße, schön! 😊": "Grüße, schön! 😊",
+		"schön":          "schön", // how Apple devices sometimes write it
+		"a b‑c":           "a b-c",
+		"𝓗𝓮𝓵𝓵𝓸 𝗪𝗼𝗿𝗹𝗱 ＡＢ": "Hello World AB",
+		"Tiếng Việt":  "Tieng Viet",
+		"20 ℃ → 10²":  "20 °C → 10²",
+		"👍🏽 ok ✓":     "👍 ok ✔",
+		"👨‍👩‍👧 ❤️":    "👨👩👧 ❤",
+		"🗿 🕏 ×":       "🗿 [bowl of hygieia] x",
+		"日本語です ok":    "[…] ok",
+		"Привет, Юля": "Privet, Yulya",
+		"Καλημέρα":    "Kalimera",
+	} {
+		got := forWatch(in, true)
+		if got != want {
+			t.Errorf("%q became %q, want %q", in, got, want)
+		}
+		for _, r := range got {
+			if !onWatch[r] {
+				t.Errorf("%q still has %U", got, r)
+			}
+		}
+	}
+	// A watch with a language pack keeps its letters
+	if got := forWatch("Привет  日本", false); got != "Привет  日本" {
+		t.Errorf("with language pack: %q", got)
+	}
+	// Nothing at all may end up as an empty box
+	for r := rune(32); r < 0x1FFFF; r++ {
+		for _, c := range forWatch(string(r), true) {
+			if !onWatch[c] {
+				t.Fatalf("%U became %U", r, c)
+			}
+		}
+	}
+}
+
+func TestNameScore(t *testing.T) {
+	names := []string{"Clara Schäfer", "Klaus Meier", "Anna-Lena", "Ben 🚲", "Familie 🏡", "Yannick Weiß", "Oma Gerda", "Юля", "Alexander Vogt"}
+	for said, want := range map[string]string{
+		"Klara Schaefer": "Clara Schäfer", "Clara": "Clara Schäfer", "Claus Mayer": "Klaus Meier", "Annalena": "Anna-Lena",
+		"Nachricht an Ben": "Ben 🚲", "Familie": "Familie 🏡", "Janik Weiss": "Yannick Weiß", "Oma": "Oma Gerda", "Yulya": "Юля",
+		"Alex Vogt": "Alexander Vogt", "send a message to Gerda.": "Oma Gerda",
+	} {
+		best, score := "", 0.0
+		for _, n := range names {
+			if s := nameScore(spoken(said), n); s > score {
+				best, score = n, s
+			}
+		}
+		if best != want || score < 0.6 {
+			t.Errorf("%q found %q (%.2f), want %q", said, best, score, want)
+		}
+	}
+	for _, n := range names {
+		if s := nameScore(spoken("Wolfgang"), n); s >= 0.6 {
+			t.Errorf("Wolfgang found %q (%.2f)", n, s)
+		}
+	}
+}
