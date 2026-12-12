@@ -1,0 +1,24 @@
+#!/bin/sh
+# Builds the watch app, the Android app and the bridge image. Needs nothing but Docker.
+# The first run downloads the Pebble and Android build tools and takes a while.
+set -eu
+cd "$(dirname "$0")"
+image=${IMAGE:-wristrix}
+mkdir -p dist
+
+echo "Watch app ..."
+docker build -q -t wristrix-emulator -f test/emulator.Dockerfile test >/dev/null
+box=wristrix-watch-build
+docker rm -f $box >/dev/null 2>&1 || true
+docker create --name $box -w /src wristrix-emulator sh -c 'rm -rf build .lock-waf* && pebble build' >/dev/null
+docker cp -q watch/. $box:/src
+docker start -a $box >dist/watch.log 2>&1 || { tail -40 dist/watch.log; docker rm -f $box >/dev/null; exit 1; }
+docker cp -q $box:/src/build/src.pbw dist/wristrix.pbw
+docker rm $box >/dev/null
+
+echo "Android app ..."
+android/build.sh
+
+echo "Bridge ..."
+docker build -q -t "$image" .
+echo "Done. Next: deploy/compose.yaml"

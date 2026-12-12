@@ -1,0 +1,32 @@
+# 1. Build the image:            ./build.sh
+# 2. Settings:                   cp deploy/.env.example deploy/.env   and edit it
+# 3. A key for stored secrets:   mkdir -m 700 deploy/secrets && openssl rand -base64 32 > deploy/secrets/master_key
+# 4. Start:                      docker compose -f deploy/compose.yaml up -d
+# 5. Point your reverse proxy at port 8080, see README.md
+services:
+  bridge:
+    image: ${IMAGE:-wristrix}
+    restart: unless-stopped
+    ports:
+      - "${BIND:-127.0.0.1:8080}:8080"
+    environment:
+      BASE_URL: ${BASE_URL:?set it in deploy/.env}
+      ALLOWED_HOMESERVERS: ${ALLOWED_HOMESERVERS:?set it in deploy/.env}
+      ALLOWED_USERS: ${ALLOWED_USERS:-}
+      HOMESERVER_URLS: ${HOMESERVER_URLS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MASTER_KEY_FILE: /run/secrets/master_key
+    secrets: [master_key]
+    volumes:
+      - data:/app/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+secrets:
+  master_key:
+    file: ./secrets/master_key
+
+volumes:
+  data:

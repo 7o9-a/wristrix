@@ -1,0 +1,256 @@
+// What the phone does for the watch: link it, fetch chats, send replies, pass on new messages.
+
+var P = require('./protocol');
+
+// The bridge puts its own address here when somebody downloads the app from it.
+var BUILT_IN_SERVER = 'https://bridge.invalid';
+
+function Core(deps) {
+  this.storage = deps.storage;
+  this.request = deps.request;      // function(method, url, token, body, callback(status, json))
+  this.openSocket = deps.openSocket; // function(url) -> WebSocket
+  this.later = deps.later;          // setTimeout
+  this.device = deps.device;        // name of the watch, for the list on the web page
+  this.lang = deps.lang;
+  this.queue = new P.MessageQueue(deps.send);
+  this.current = null;              // chat open on the watch
+  this.socket = null;
+  this.retry = 0;
+  this.pairing = null;
+  this.incoming = {};               // chat -> newest seq not yet reported as shown
+}
+
+Core.prototype.server = function () {
+  return (this.storage.getItem('server') || BUILT_IN_SERVER).replace(/\/+$/, '');
+};
+
+Core.prototype.token = function () { return this.storage.getItem('token') || ''; };
+
+Core.prototype.api = function (method, path, body, callback) {
+  this.request(method, this.server() + '/api/' + path, this.token(), body, callback);
+};
+
+Core.prototype.status = function (status, text) {
+  this.queue.push([{ Type: P.Type.STATUS, Flags: status, Lang: this.lang === 'de' ? 1 : 0, Text: text || '' }], 'status');
+};
+
+Core.prototype.host = function () { return this.server().replace(/^https?:\/\//, ''); };
+
+// Anything but a good answer ends here. Returns true if the request failed.
+Core.prototype.failed = function (code) {
+  if (code === 200) return false;
+  if (code === 403) {
+    this.storage.removeItem('token');
+    this.pair();
+  } else if (code === 401 || code === 409) {
+    this.status(P.Status.SIGNED_OUT, this.host());
+  } else {
+    this.status(P.Status.OFFLINE, '');
+  }
+  return true;
+};
+
+// --- linking ---
+
+Core.prototype.pair = function () {
+  var self = this;
+  if (self.pairing) return;
+  self.pairing = { secret: '' };
+  self.request('POST', self.server() + '/api/pair', '', { name: self.device }, function (code, res) {
+    if (code !== 200) {
+      self.pairing = null;
+      self.status(P.Status.OFFLINE, '');
+      return self.reopen();
+    }
+    self.pairing.secret = res.secret;
+    self.queue.push([{ Type: P.Type.PAIR, Lang: self.lang === 'de' ? 1 : 0, Text: res.code + '\x1f' + res.url }], 'status');
+    self.pollPair();
+  });
+};
+
+Core.prototype.pollPair = function () {
+  var self = this;
+  self.later(function () {
+    self.request('GET', self.server() + '/api/pair', self.pairing.secret, null, function (code, res) {
+      if (code === 200 && res.token) {
+        self.pairing = null;
+        self.storage.setItem('token', res.token);
+        self.storage.removeItem('seq');
+        self.open();
+      } else if (code === 404) {  // the code has run out, show a new one
+        self.pairing = null;
+        self.pair();
+      } else {
+        self.pollPair();
+      }
+    });
+  }, 2500);
+};
+
+// --- chats ---
+
+// First thing after the app opens: the chat that wants attention and the list behind it.
+Core.prototype.open = function () {
+  var self = this;
+  if (!self.token()) return self.pair();
+  self.api('GET', 'open', null, function (code, res) {
+    if (self.failed(code)) {
+      if (code !== 403) self.reopen();
+      return;
+    }
+    self.reopens = 0;
+    self.lang = res.lang;
+    self.storage.setItem('lang', res.lang);  // for the plugin
+    self.status(P.Status.OK);
+    if (res.focus) self.showChat(res.focus, true);
+    self.queue.push(P.encodeChats(res.chats), 'chats');
+    self.connect();
+  });
+};
+
+// No connection or not signed in: keep looking, a little less often each time.
+Core.prototype.reopen = function () {
+  var self = this;
+  if (self.reopening) return;
+  self.reopens = Math.min((self.reopens || 0) + 1, 10);
+  self.reopening = self.later(function () {
+    self.reopening = null;
+    self.open();
+  }, 3000 * self.reopens);
+};
+
+Core.prototype.showChat = function (chat, incoming) {
+  this.current = chat.id;
+  this.queue.push(P.encodeOptions(P.Type.QUICK, chat.quick), 'quick');
+  this.queue.push(P.encodeOptions(P.Type.REACTIONS, chat.reactions), 'reactions');
+  this.queue.push(P.encodeChat(chat, incoming), 'chat');
+};
+
+Core.prototype.loadChat = function (id, incoming) {
+  var self = this;
+  self.api('GET', 'chats/' + id, null, function (code, res) {
+    if (self.failed(code)) return;
+    self.showChat(res, incoming);
+  });
+};
+
+Core.prototype.loadChats = function () {
+  var self = this;
+  if (self.chatsTimer) return;
+  self.chatsTimer = self.later(function () {
+    self.chatsTimer = null;
+    self.api('GET', 'chats', null, function (code, res) {
+      if (code === 200) self.queue.push(P.encodeChats(res.chats), 'chats');
+    });
+  }, 800);
+};
+
+// Sends something once, however often the network makes us try.
+Core.prototype.deliver = function (chat, op, body) {
+  var self = this, tries = 0;
+  body.op = 'watch-' + op;
+  (function attempt() {
+    self.api('POST', 'chats/' + chat + '/send', body, function (code) {
+      if (code !== 200 && code !== 400 && code !== 403 && code !== 404 && ++tries < 4) {
+        return self.later(attempt, 1000 * tries);
+      }
+      self.queue.push([{ Type: P.Type.SENT, Op: op, Flags: code === 200 ? 1 : 0 }]);
+      if (code === 200) {
+        if (self.current === chat) self.loadChat(chat, false);
+      } else {
+        self.failed(code === 200 || code === 400 || code === 404 ? 200 : code);
+      }
+    });
+  })();
+};
+
+// --- live connection while the app is open ---
+
+Core.prototype.connect = function () {
+  var self = this;
+  if (self.socket) return;
+  var ws = self.socket = self.openSocket(self.server().replace(/^http/, 'ws') + '/api/ws');
+  ws.onopen = function () {
+    ws.send(JSON.stringify({ token: self.token(), after: self.seq === undefined ? -1 : self.seq }));
+  };
+  ws.onmessage = function (e) {
+    self.onLive(JSON.parse(e.data));
+  };
+  ws.onclose = function (e) {
+    if (self.socket !== ws) return;
+    self.socket = null;
+    if (e && e.code === 4403) return self.failed(403);
+    if (e && e.code === 4401) return self.failed(401);
+    self.retry = Math.min(self.retry + 1, 6);
+    self.later(function () { self.connect(); }, 1000 * self.retry);
+  };
+};
+
+Core.prototype.onLive = function (e) {
+  this.retry = 0;
+  if (e.type === 'hello') {
+    if (this.seq === undefined) this.seq = e.seq;
+  } else if (e.type === 'message') {
+    if (e.message.seq) {
+      this.seq = e.message.seq;
+      this.incoming[e.message.chat] = e.message.seq;
+    }
+    this.loadChat(e.message.chat, true);
+    this.loadChats();
+  } else if (e.type === 'chat' || e.type === 'dismiss') {
+    if (e.type === 'chat' && e.chat === this.current && !this.incoming[e.chat]) this.loadChat(e.chat, false);
+    this.loadChats();
+  }
+};
+
+// The message is on the screen, so the phone need not buzz for it.
+Core.prototype.shown = function (chat) {
+  var seq = this.incoming[chat];
+  delete this.incoming[chat];
+  if (seq && this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify({ shown: seq }));
+};
+
+// --- requests from the watch ---
+
+Core.prototype.onAppMessage = function (m) {
+  switch (m.Type) {
+    case P.Cmd.HELLO:
+      this.current = null;
+      this.open();
+      break;
+    case P.Cmd.CHAT:
+      this.loadChat(m.Id, false);
+      break;
+    case P.Cmd.SEND:
+      this.deliver(m.Id, m.Op, { text: m.Text });
+      break;
+    case P.Cmd.REACT:
+      this.deliver(m.Id, m.Op, { react: m.Text, msg: m.Msg });
+      break;
+    case P.Cmd.READ:
+      this.api('POST', 'chats/' + m.Id + '/read', {}, function () {});
+      break;
+    case P.Cmd.SHOWN:
+      this.shown(m.Id);
+      break;
+  }
+};
+
+// --- settings page ---
+
+Core.prototype.onPageMessage = function (m) {
+  if (m && m.type === 'server') {
+    var server = String(m.server || '').trim().replace(/\/+$/, '');
+    if (server && !/^https?:\/\//.test(server)) server = 'https://' + server;
+    if (server !== this.server()) {
+      this.storage.setItem('server', server);
+      this.storage.removeItem('token');
+      if (this.socket) { var ws = this.socket; this.socket = null; ws.close(); }
+      this.open();
+    }
+  }
+  var known = this.server() !== 'https://bridge' + '.invalid';
+  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang };
+};
+
+module.exports = { Core: Core };

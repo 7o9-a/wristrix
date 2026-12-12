@@ -1,0 +1,6 @@
+*
+!LICENSE
+!bridge/*.go
+!bridge/go.*
+!bridge/web
+!dist/wristrix.*

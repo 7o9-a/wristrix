@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wristrix</title>
+<style>
+:root { color-scheme: light dark; }
+body { font: 17px/1.45 system-ui, sans-serif; margin: 0 auto; padding: 1rem; max-width: 34rem; }
+h1 { font-size: 1.2rem; }
+label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
+input, button { width: 100%; box-sizing: border-box; font: inherit; padding: .7rem; border-radius: 10px; border: 1px solid #8a9a96; }
+button { background: #0f6b5c; border-color: #0f6b5c; color: #fff; font-weight: 600; margin-top: .8rem; }
+</style>
+</head>
+<body>
+<h1>Wristrix</h1>
+<p id="state"></p>
+<form id="form">
+<label for="server" id="label"></label>
+<input id="server" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://pebble.example.org">
+<button id="save"></button>
+</form>
+<script>
+var TEXT = {
+  en: { label: 'Address of your bridge', save: 'Save', linked: 'This watch is connected. Everything else is set on the bridge’s web page.',
+    open: 'Open Wristrix on the watch. It shows a code to type in on the bridge’s web page.' },
+  de: { label: 'Adresse deiner Bridge', save: 'Speichern', linked: 'Diese Uhr ist verbunden. Alles Weitere stellst du auf der Webseite der Bridge ein.',
+    open: 'Öffne Wristrix auf der Uhr. Sie zeigt einen Code, den du auf der Webseite der Bridge eingibst.' }
+};
+function $(id) { return document.getElementById(id); }
+function show(s) {
+  var t = TEXT[s.lang] || TEXT.en;
+  $('label').textContent = t.label;
+  $('save').textContent = t.save;
+  $('state').textContent = s.linked ? t.linked : t.open;
+  if (s.server) $('server').value = s.server;
+}
+show({ lang: navigator.language.indexOf('de') === 0 ? 'de' : 'en' });
+Pebble.addEventListener('ready', function (e) {
+  if (e.target === 'pkjs') Pebble.sendMessage('pkjs', { type: 'get' }).then(show);
+});
+$('form').onsubmit = function (e) {
+  e.preventDefault();
+  Pebble.sendMessage('pkjs', { type: 'server', server: $('server').value }).then(show);
+};
+</script>
+</body>
+</html>

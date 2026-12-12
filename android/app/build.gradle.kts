@@ -1,0 +1,44 @@
+plugins { id("com.android.application") }
+
+android {
+    namespace = "org.wristrix"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = "org.wristrix"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.1.0"
+        buildConfigField("String", "WATCHAPP_UUID", "\"b58637ec-1436-49d6-8315-b5e3ffc25e22\"")
+    }
+    buildFeatures { buildConfig = true }
+    // Every version must be signed with the same key, or phones refuse the update. See README.md.
+    val key = System.getenv("SIGNING_KEYSTORE")
+    if (key != null) {
+        signingConfigs.create("own") {
+            storeFile = file(key)
+            storePassword = System.getenv("SIGNING_PASSWORD")
+            keyAlias = "wristrix"
+            keyPassword = System.getenv("SIGNING_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("own") ?: signingConfigs.getByName("debug")
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions { unitTests.isReturnDefaultValues = true }
+}
+
+dependencies {
+    implementation("io.rebble.pebblekit2:client:1.3.2")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    testImplementation("junit:junit:4.13.2")
+}

@@ -1,0 +1,13 @@
+/dist/
+/android/signing/
+/android/**/build/
+/android/.gradle/
+/watch/build/
+/watch/.lock-waf*
+/watch/node_modules/
+/bridge/data/
+/bridge/downloads/
+/deploy/.env
+/deploy/secrets/
+/deploy/data/
+*.test

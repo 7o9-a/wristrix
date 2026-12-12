@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wristrix</string>
+    <string name="not_linked">Open your bridge’s web page on this phone and tap “Connect this phone”.</string>
+    <string name="linked">Connected as %1$s\nvia %2$s</string>
+    <string name="online">New messages open on your watch.</string>
+    <string name="offline">No connection to the bridge at the moment. Trying again.</string>
+    <string name="unlinked">This phone was removed on the web page. Connect it again there.</string>
+    <string name="confirm_link">Connect this phone to %1$s?</string>
+    <string name="connect">Connect</string>
+    <string name="cancel">Cancel</string>
+    <string name="link_failed">That link is no longer valid. Tap “Connect this phone” on the web page again.</string>
+    <string name="no_server">The bridge doesn’t answer. Try again later.</string>
+    <string name="battery">Let it run in the background</string>
+    <string name="battery_why">Otherwise Android stops messages from arriving while the phone is asleep.</string>
+    <string name="notifications">Allow notifications</string>
+    <string name="notifications_why">For messages that can’t open on the watch, for example when it is out of reach.</string>
+    <string name="open_watch">Open on the watch</string>
+    <string name="no_watch">No watch reached. Is the Pebble app connected?</string>
+    <string name="disconnect">Disconnect this phone</string>
+    <string name="channel_messages">Messages</string>
+    <string name="channel_service">Connection</string>
+    <string name="service_text">Passing messages to your watch</string>
+    <string name="reply">Reply</string>
+    <string name="not_sent">Not sent: %1$s</string>
+</resources>

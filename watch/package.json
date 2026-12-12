@@ -1,0 +1,133 @@
+{
+  "name": "wristrix",
+  "author": "gymnae",
+  "version": "0.1.0",
+  "description": "Matrix messages on your Pebble: read, speak a reply, react.",
+  "keywords": [
+    "pebble-app",
+    "matrix",
+    "chat"
+  ],
+  "license": "AGPL-3.0",
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Wristrix",
+    "uuid": "b58637ec-1436-49d6-8315-b5e3ffc25e22",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "capabilities": [
+      "configurable"
+    ],
+    "configPage": "src/config/settings.html",
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "reason": "To talk to your Matrix bridge",
+        "required": true
+      },
+      {
+        "name": "ShowNotifications",
+        "reason": "To show new messages you can reply to",
+        "required": true
+      }
+    ],
+    "plugin": {
+      "description": "Unread Matrix messages, with replies from the notification.",
+      "script": "src/plugin/plugin.js",
+      "sources": [
+        {
+          "category": "messages",
+          "items": [
+            "matrix"
+          ],
+          "properties": {
+            "name": [
+              "shortText"
+            ],
+            "unread": [
+              "shortText",
+              "numericValue"
+            ]
+          },
+          "supportsMultiple": false,
+          "suggestedRefreshIntervalSec": 1
+        }
+      ],
+      "actions": [
+        {
+          "name": "reply",
+          "description": "Reply to a Matrix message.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "chat": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chat",
+              "text"
+            ]
+          }
+        },
+        {
+          "name": "react",
+          "description": "React to a Matrix message.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "chat": {
+                "type": "string"
+              },
+              "msg": {
+                "type": "string"
+              },
+              "emoji": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chat",
+              "msg",
+              "emoji"
+            ]
+          }
+        }
+      ]
+    },
+    "messageKeys": [
+      "Type",
+      "Id",
+      "Index",
+      "Count",
+      "Text",
+      "Flags",
+      "Op",
+      "Lang",
+      "Msg",
+      "Ver"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        }
+      ]
+    }
+  }
+}
