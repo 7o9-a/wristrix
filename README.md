@@ -18,26 +18,54 @@ watch, and it stores them. The homeserver still only sees encrypted chats. Only 
 
 ## Run a bridge
 
-You need Docker, and an https address such as `pebble.example.org` that reaches it through your reverse proxy. The
-bridge can run anywhere that reaches your homeserver.
+You need Docker and an https address for the bridge, such as `pebble.example.org`.
+
+**1. Settings.** Use your own address and homeserver (the part after the colon in `@anna:example.org`). Run this only
+once, because it also makes the key that protects stored logins.
 
 ```sh
-git clone https://github.com/gymnae/wristrix && cd wristrix
-cp deploy/.env.example deploy/.env             # set BASE_URL and ALLOWED_HOMESERVERS
-mkdir -m 700 deploy/secrets
-openssl rand -base64 32 > deploy/secrets/master_key
-docker compose -f deploy/compose.yaml up -d
+(umask 077; cat > wristrix.env <<EOF
+BASE_URL=https://pebble.example.org
+ALLOWED_HOMESERVERS=example.org
+MASTER_KEY=$(openssl rand -base64 32)
+EOF
+)
 ```
 
-Then point the reverse proxy at port 8080: [Caddy](deploy/Caddyfile.example), [nginx](deploy/nginx.example.conf).
-WebSockets have to work, and the proxy must not close connections that are silent for five minutes.
+**2. Start it** with `docker run`:
 
-- **Who may sign in:** accounts on `ALLOWED_HOMESERVERS`, optionally narrowed down with `ALLOWED_USERS`.
-- **Sign-in:** whatever your homeserver offers: OAuth (including a separate identity provider), password, or the older
-  single sign-on. There is nothing to set up, the bridge registers itself.
-- **Backup:** the `data` volume and `deploy/secrets/master_key`. Without the key, everybody has to sign in again.
-- **Updates:** `docker compose -f deploy/compose.yaml pull`, then `docker compose -f deploy/compose.yaml up -d`. The
-  watch app and the Android app are part of the image; install the new ones from the web page.
+```sh
+docker run -d --name wristrix --restart unless-stopped --env-file wristrix.env \
+  -p 127.0.0.1:8080:8080 -v wristrix:/app/data ghcr.io/gymnae/wristrix
+```
+
+or with `docker compose up -d` and this `compose.yaml` next to `wristrix.env`:
+
+```yaml
+services:
+  wristrix:
+    image: ghcr.io/gymnae/wristrix
+    restart: unless-stopped
+    env_file: wristrix.env
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["data:/app/data"]
+volumes:
+  data:
+```
+
+**3. Point your reverse proxy** at port 8080: [Caddy](deploy/Caddyfile.example), [nginx](deploy/nginx.example.conf).
+WebSockets have to work, and connections that are silent for five minutes must stay open. Then open your address on your
+phone and [set up your watch](#set-up-your-watch).
+
+- **Update:** `docker pull ghcr.io/gymnae/wristrix && docker rm -f wristrix`, then the `docker run` command again. With
+  compose: `docker compose pull && docker compose up -d`. Chats and logins stay. New watch and Android apps come with
+  the image; install them from the web page.
+- **Back up** the data volume and `wristrix.env`. Without the key in it, everybody has to sign in again.
+- **Only certain people:** add `ALLOWED_USERS=@anna:example.org,@ben:example.org` to `wristrix.env`.
+- **More settings:** see [.env.example](deploy/.env.example). [deploy/compose.yaml](deploy/compose.yaml) is a stricter
+  setup that keeps the key in its own file and locks the container down.
+
+People sign in the way your homeserver offers: OAuth/OIDC, password or single sign-on. The bridge registers itself.
 
 Tested with Continuwuity 26.11 (own accounts, and OIDC through Dex) and Synapse (passwords, and single sign-on through
 Dex). Confirming by emoji is tested with Sable and Element Web.
@@ -97,8 +125,8 @@ test/android.sh                 # phone, very slow without /dev/kvm
 
 ### Building it yourself
 
-`./build.sh` builds the watch app, the Android app and the image `wristrix`, and needs nothing but Docker. Set
-`IMAGE=wristrix` in `deploy/.env` to run it. The first build makes an Android signing key in `android/signing`. Keep it:
+`./build.sh` builds the watch app, the Android app and the image `wristrix`, and needs nothing but Docker. To run
+it, use `wristrix` as the image instead of `ghcr.io/gymnae/wristrix`. The first build makes an Android signing key in `android/signing`. Keep it:
 phones only accept updates signed with the same key, so people who installed the app from a release have to uninstall it
 before they can install yours.
 
