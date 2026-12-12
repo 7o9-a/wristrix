@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds the watch app, the Android app and the bridge image. Needs nothing but Docker.
 # The first run downloads the Pebble and Android build tools and takes a while.
+# "build.sh apps" leaves out the image.
 set -eu
 cd "$(dirname "$0")"
 image=${IMAGE:-wristrix}
@@ -19,6 +20,7 @@ docker rm $box >/dev/null
 echo "Android app ..."
 android/build.sh
 
+[ "${1:-}" != apps ] || exit 0
 echo "Bridge ..."
 docker build -q -t "$image" .
-echo "Done. Next: deploy/compose.yaml"
+echo "Done. To run it, set IMAGE=$image in deploy/.env"

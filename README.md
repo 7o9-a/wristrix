@@ -23,7 +23,6 @@ bridge can run anywhere that reaches your homeserver.
 
 ```sh
 git clone https://github.com/gymnae/wristrix && cd wristrix
-./build.sh                                     # watch app, Android app and image; only needs Docker
 cp deploy/.env.example deploy/.env             # set BASE_URL and ALLOWED_HOMESERVERS
 mkdir -m 700 deploy/secrets
 openssl rand -base64 32 > deploy/secrets/master_key
@@ -37,8 +36,8 @@ WebSockets have to work, and the proxy must not close connections that are silen
 - **Sign-in:** whatever your homeserver offers: OAuth (including a separate identity provider), password, or the older
   single sign-on. There is nothing to set up, the bridge registers itself.
 - **Backup:** the `data` volume and `deploy/secrets/master_key`. Without the key, everybody has to sign in again.
-  Keep `android/signing` as well. Phones only accept app updates signed with the same key.
-- **Updates:** `git pull && ./build.sh`, then `docker compose -f deploy/compose.yaml up -d`.
+- **Updates:** `docker compose -f deploy/compose.yaml pull`, then `docker compose -f deploy/compose.yaml up -d`. The
+  watch app and the Android app are part of the image; install the new ones from the web page.
 
 Tested with Continuwuity 26.11 (own accounts, and OIDC through Dex) and Synapse (passwords, and single sign-on through
 Dex). Confirming by emoji is tested with Sable and Element Web.
@@ -95,5 +94,18 @@ test/run.sh demo                # a pretend world for the emulators:
 test/emulator.sh start emery    # watch
 test/android.sh                 # phone, very slow without /dev/kvm
 ```
+
+### Building it yourself
+
+`./build.sh` builds the watch app, the Android app and the image `wristrix`, and needs nothing but Docker. Set
+`IMAGE=wristrix` in `deploy/.env` to run it. The first build makes an Android signing key in `android/signing`. Keep it:
+phones only accept updates signed with the same key, so people who installed the app from a release have to uninstall it
+before they can install yours.
+
+### Releasing
+
+GitHub tests and builds every change. To publish, raise `version` in `watch/package.json`, commit, and push a tag with the
+same number: `git tag v0.2.0 && git push origin v0.2.0`. The signing key has to be in the secrets `ANDROID_KEYSTORE`
+(`base64 -w0 android/signing/release.p12`) and `ANDROID_KEYSTORE_PASSWORD` of the environment `release`.
 
 Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is.

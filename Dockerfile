@@ -7,6 +7,7 @@ COPY bridge/ ./
 RUN CGO_ENABLED=1 go build -trimpath -tags "goolm sqlite_fts5" -ldflags "-s -w" -o /bridge .
 
 FROM debian:trixie-slim
+LABEL org.opencontainers.image.source=https://github.com/gymnae/wristrix org.opencontainers.image.licenses=AGPL-3.0-only
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/* \
 	&& useradd --uid 10001 --no-create-home --home-dir /app bridge && install -d -o bridge -g bridge -m 700 /app/data
 COPY --from=build /bridge /app/bridge

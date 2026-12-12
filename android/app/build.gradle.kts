@@ -7,8 +7,9 @@ android {
         applicationId = "org.wristrix"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // 1.2.3 becomes 10203: phones only accept rising numbers
+        versionName = System.getenv("VERSION") ?: "0.0.0"
+        versionCode = versionName!!.split(".").fold(0) { n, part -> n * 100 + part.toInt() }.coerceAtLeast(1)
         buildConfigField("String", "WATCHAPP_UUID", "\"b58637ec-1436-49d6-8315-b5e3ffc25e22\"")
     }
     buildFeatures { buildConfig = true }

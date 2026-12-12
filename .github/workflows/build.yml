@@ -1,0 +1,134 @@
+# Tests and builds every change. A tag such as v0.2.0 also publishes the image and the apps.
+# Releases need the Android signing key as secrets of the environment "release", see README.md.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  REPO: ghcr.io/gymnae/wristrix
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: bridge/go.mod
+          cache-dependency-path: bridge/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Watch app, phone side
+        run: node --test watch/test/*.test.js
+      - name: Bridge
+        working-directory: bridge
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet -tags "goolm sqlite_fts5" .
+          go test -tags "goolm sqlite_fts5" .
+      - name: Bridge with real homeservers
+        run: test/run.sh all
+
+  apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag has to match the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$GITHUB_REF_NAME" = "v$(jq -r .version watch/package.json)"
+      - name: Signing key
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          # Phones refuse updates signed with another key, so never release with a makeshift one
+          [ -n "$KEYSTORE" ] && [ -n "$PASSWORD" ] || { echo "::error::The signing key is missing"; exit 1; }
+          umask 077; mkdir -p android/signing
+          printf %s "$KEYSTORE" | base64 -d >android/signing/release.p12
+          printf %s "$PASSWORD" >android/signing/password
+      - run: ./build.sh apps
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apps
+          path: |
+            dist/wristrix.pbw
+            dist/wristrix.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  image:
+    needs: [test, apps]
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: apps
+          path: dist
+      - run: docker build -t wristrix .
+      - name: Does it start?
+        run: |
+          docker run -d --name bridge --read-only --tmpfs /tmp --cap-drop ALL -v /app/data -e BASE_URL=https://pebble.example.org \
+            -e ALLOWED_HOMESERVERS=example.org -e "MASTER_KEY=$(openssl rand -base64 32)" wristrix
+          for _ in $(seq 20); do docker exec bridge /app/bridge healthcheck && exit; sleep 1; done
+          docker logs bridge; exit 1
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          printf %s "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag wristrix "$REPO:${GITHUB_REF_NAME#v}-$ARCH"
+          docker push -q "$REPO:${GITHUB_REF_NAME#v}-$ARCH"
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: apps
+      - name: One image for both kinds of server
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          printf %s "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$REPO:$version" -t "$REPO:latest" "$REPO:$version-amd64" "$REPO:$version-arm64"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" wristrix.apk --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Wristrix ${GITHUB_REF_NAME#v}" \
+            --notes "Image: \`$REPO:${GITHUB_REF_NAME#v}\`. It brings the watch app and the Android app along: install both from your bridge's web page."

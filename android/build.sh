@@ -9,7 +9,8 @@ trap 'docker rm -f $box >/dev/null 2>&1 || true' EXIT
 docker rm -f $box >/dev/null 2>&1 || true
 mkdir -p signing ../dist
 [ -f signing/password ] || (umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' >signing/password)
-docker create --name $box ${FAKE_PEBBLE:+-e FAKE_PEBBLE=1} -v wristrix-gradle:/root/.gradle wristrix-android sh -ec '
+version=$(sed -n 's/^  "version": "\(.*\)",/\1/p' ../watch/package.json) # one version for everything
+docker create --name $box -e VERSION="$version" ${FAKE_PEBBLE:+-e FAKE_PEBBLE=1} -v wristrix-gradle:/root/.gradle wristrix-android sh -ec '
 	export SIGNING_PASSWORD=$(cat signing/password) SIGNING_KEYSTORE=/src/signing/release.p12
 	[ -f signing/release.p12 ] || keytool -genkeypair -keystore signing/release.p12 -storetype PKCS12 -storepass "$SIGNING_PASSWORD" \
 		-alias wristrix -keyalg RSA -keysize 4096 -validity 20000 -dname CN=wristrix
