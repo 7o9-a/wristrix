@@ -11,6 +11,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -28,6 +32,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix"
+	"maunium.net/go/mautrix/crypto/attachment"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
@@ -120,6 +125,24 @@ func reactionKey(e *database.Event) string {
 	var c event.ReactionEventContent
 	_ = json.Unmarshal(e.Content, &c) // servers escape emoji differently
 	return c.RelatesTo.Key
+}
+
+// show sends an encrypted photo.
+func (p *phone) show(t *testing.T, room id.RoomID, img image.Image, caption string) {
+	t.Helper()
+	var file bytes.Buffer
+	if err := png.Encode(&file, img); err != nil {
+		t.Fatal(err)
+	}
+	locked := attachment.NewEncryptedFile()
+	upload := must(p.Client.UploadBytes(t.Context(), locked.Encrypt(file.Bytes()), "application/octet-stream"))
+	content := &event.MessageEventContent{MsgType: event.MsgImage, Body: "IMG_1.png", FileName: "IMG_1.png",
+		File: &event.EncryptedFileInfo{EncryptedFile: *locked, URL: upload.ContentURI.CUString()},
+		Info: &event.FileInfo{MimeType: "image/png", Width: img.Bounds().Dx(), Height: img.Bounds().Dy()}}
+	if caption != "" {
+		content.Body = caption
+	}
+	must(p.Send(t.Context(), room, event.EventMessage, content, false, true))
 }
 
 func (p *phone) timeline(room id.RoomID) []*database.Event {
@@ -520,6 +543,70 @@ func TestBridge(t *testing.T) {
 	page.base = tb.srv.URL
 	ws = listen2(t, tb, token, in.Seq)
 	ws.quiet(t, 3*time.Second)
+
+	// Reading on the watch clears the phone, but only up to what the watch had
+	benPhone.say(t, room, "seen on the watch")
+	seen := ws.next(t, "message").Message.Msg
+	benPhone.say(t, room, "not seen yet")
+	unseen := ws.next(t, "message").Message.Msg
+	left := func(n int) func() bool {
+		return func() bool {
+			r, _ := annaPhone.DB.Room.Get(t.Context(), room)
+			return r != nil && r.UnreadMessages == n
+		}
+	}
+	var view ChatView
+	until(t, "both messages are on the phone", func() bool {
+		return annaPhone.count(room, "seen on the watch") == 1 && annaPhone.count(room, "not seen yet") == 1
+	})
+	page.ok("POST", chat+"/read", token, map[string]int64{"msg": seen}, nil)
+	until(t, "one message is left to read on the phone", left(1))
+	until(t, "the watch knows that there is more to read", func() bool {
+		page.ok("GET", chat, token, nil, &view)
+		return view.Unread
+	})
+	page.ok("POST", chat+"/read", token, map[string]int64{"msg": unseen}, nil)
+	until(t, "everything is read on the phone", left(0))
+	until(t, "everything is read on the watch", func() bool {
+		page.ok("GET", chat, token, nil, &view)
+		return !view.Unread
+	})
+
+	// An encrypted photo
+	photo := image.NewRGBA(image.Rect(0, 0, 1200, 900))
+	draw.Draw(photo, photo.Rect, image.White, image.Point{}, draw.Src)
+	draw.Draw(photo, image.Rect(0, 0, 600, 900), image.NewUniform(color.RGBA{255, 0, 0, 255}), image.Point{}, draw.Src)
+	benPhone.show(t, room, photo, "Look")
+	in = ws.next(t, "message").Message
+	page.ok("GET", chat, token, nil, &view)
+	if m := view.Messages[len(view.Messages)-1]; m.Picture == nil || *m.Picture != (Picture{1200, 900, "Look"}) {
+		t.Fatalf("photo: %+v", m)
+	}
+	var small WatchPicture
+	page.ok("GET", fmt.Sprintf("%s/picture/%d?w=160&h=140&colors=16", chat, in.Msg), token, nil, &small)
+	pixels := must(base64.StdEncoding.DecodeString(small.Data))
+	if small.W != 160 || small.H != 120 || len(pixels) != 16+80*120 {
+		t.Fatalf("photo is %dx%d with %d bytes", small.W, small.H, len(pixels))
+	}
+	if l, r := pixels[pixels[16+80*60]>>4], pixels[pixels[16+80*60+79]&15]; l != 0xf0 || r != 0xff {
+		t.Fatalf("photo has the wrong colours: %x %x", l, r)
+	}
+	if code, _ := page.do("GET", fmt.Sprintf("%s/picture/%d?w=160&h=140", chat, unseen), token, nil, nil); code != 404 {
+		t.Fatal("a picture of a text message:", code)
+	}
+
+	// The settings in the Pebble app open the web page without another sign-in
+	var once struct{ Code string }
+	page.ok("POST", "/api/session", token, nil, &once)
+	inApp := tb.browser(t)
+	inApp.ok("POST", "/web/login/watch", "", once, nil)
+	inApp.ok("GET", "/web/me", "", nil, &me)
+	if len(me.Devices) != 1 {
+		t.Fatalf("signed in with the watch: %+v", me)
+	}
+	if code, _ := inApp.do("POST", "/web/login/watch", "", once, nil); code == 200 {
+		t.Fatal("the code works twice")
+	}
 
 	// Signing in again on another computer leaves no extra Matrix session behind
 	devices := func() int { return len(must(annaPhone.Client.GetDevicesInfo(t.Context())).Devices) }

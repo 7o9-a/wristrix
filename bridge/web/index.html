@@ -65,6 +65,7 @@
 		<ul id="watches" class="devices"></ul>
 		<p id="get-watch" data-t="get_watch"></p>
 		<a id="pbw" class="button second" href="/get/wristrix.pbw" data-t="get_watch_button" hidden></a>
+		<p id="in-app" data-t="in_app" hidden></p>
 		<form id="link-form">
 			<label for="code" data-t="code"></label>
 			<input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" required>
@@ -78,6 +79,7 @@
 			<p data-t="android_text"></p>
 			<a id="apk" class="button second" href="/get/wristrix.apk" data-t="android_get" hidden></a>
 			<button id="connect-phone" data-t="android_connect"></button>
+			<button id="in-browser" class="second" data-t="in_browser" hidden></button>
 		</div>
 		<div id="webpush" hidden>
 			<p id="iphone" data-t="iphone_text" hidden></p>
@@ -114,6 +116,11 @@
 		<div id="older" hidden><p class="hint" data-t="older"></p></div>
 		<button id="logout" class="second" data-t="logout"></button>
 		<button id="disconnect" class="danger" data-t="disconnect"></button>
+		<div id="disconnect-sure" role="alert" hidden>
+			<p data-t="disconnect_sure"></p>
+			<button id="disconnect-yes" class="danger" data-t="disconnect_yes"></button>
+			<button id="disconnect-no" class="second" data-t="cancel"></button>
+		</div>
 		<p class="hint" data-t="trust"></p>
 	</section>
 </div>

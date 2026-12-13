@@ -6,6 +6,7 @@ enum { SECTION_NEW, SECTION_FAVOURITES, SECTION_RECENT, SECTION_COUNT };
 
 static Window *s_window;
 static MenuLayer *s_menu;
+static bool s_arranging;   // the list moves by itself, not because of the wearer
 static MenuIndex s_first;  // where the list starts; as long as nobody moves, it stays there
 
 static int prv_favourites(void) {
@@ -61,7 +62,7 @@ static void prv_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *co
 }
 
 static void prv_moved(MenuLayer *menu, MenuIndex to, MenuIndex from, void *context) {
-  if (menu_index_compare(&to, &from) != 0) {
+  if (!s_arranging && menu_index_compare(&to, &from) != 0) {
     stay();
   }
 }
@@ -76,10 +77,6 @@ static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
   if (c) {
     chat_window_open(c->id, c->name);
     comm_command(CMD_CHAT, c->id);
-    if (c->flags & FLAG_UNREAD) {
-      c->flags &= ~FLAG_UNREAD;
-      comm_command(CMD_READ, c->id);
-    }
   } else if (g_model.status == STATUS_OFFLINE) {
     g_model.status = STATUS_LOADING;
     list_window_reload();
@@ -89,9 +86,11 @@ static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
 
 // Starts on the first chat: opening one is more common than writing to somebody new
 static void prv_select_first(void) {
+  s_arranging = true;
   s_first = MenuIndex(prv_favourites() ? SECTION_FAVOURITES : SECTION_RECENT, 0);
   menu_layer_set_selected_index(s_menu, s_first,
                                 PBL_IF_ROUND_ELSE(MenuRowAlignCenter, MenuRowAlignNone), false);
+  s_arranging = false;
 }
 
 static void prv_load(Window *window) {
@@ -122,7 +121,9 @@ void list_window_push(void) {
 void list_window_reload(void) {
   if (s_window && window_is_loaded(s_window)) {
     MenuIndex at = menu_layer_get_selected_index(s_menu);
+    s_arranging = true;
     menu_layer_reload_data(s_menu);
+    s_arranging = false;
     if (menu_index_compare(&at, &s_first) == 0) {
       prv_select_first();
     } else if (at.section != SECTION_NEW && at.row >= prv_rows(s_menu, at.section, NULL)) {

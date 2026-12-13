@@ -72,14 +72,18 @@ Dex). Confirming by emoji is tested with Sable and Element Web.
 
 ## Set up your watch
 
-1. Open the bridge's address on your phone and sign in with your Matrix account. Tap **Confirm in my Matrix app** and accept
-   the request in an app where you are already signed in. Compare the emoji, or scan the QR code if your app can do
-   that. Your recovery key works as well.
-2. Tap **Install the watch app** and open the file with the Pebble app. The watch shows a code; type it into the page.
-3. Android: install the Android app from the same page, then tap **Connect this phone**. Allow it to run in the
-   background.
+1. **Install the watch app:** open `https://pebble.example.org/get/wristrix.pbw` on your phone, with the address of your
+   bridge, and choose the Pebble app. This is the only step that needs a browser.
+2. **Sign in:** in the Pebble app, open the settings of Wristrix and tap **Sign in**. Use your Matrix account, tap **Confirm
+   in my Matrix app** and accept the request in an app where you are already signed in. Compare the emoji, or scan the QR
+   code if your app can do that. Your recovery key works as well. The watch is then connected by itself.
+3. Android: also open the bridge's address in the browser, sign in, install the Android app from there and tap **Connect
+   this phone**. Allow it to run in the background.
    iPhone: nothing to install, see [iPhone](#iphone).
 4. Tap **Send a test message**.
+
+If your sign-in page doesn't work inside the Pebble app (some providers refuse that), open the bridge's address in the
+browser instead and type in the code that the watch shows.
 
 With Android, mute your other Matrix app in the Pebble app's notification settings, or every message shows up twice on the
 watch.
@@ -93,6 +97,9 @@ them by name. Chats that only notify about mentions stay.
 **Write to somebody:** go up to **New message**, say a name, choose the person, speak. It finds your chats and everyone
 in your groups, and starts a new encrypted chat if you have none with that person yet.
 
+**Photos** and stickers are shown in the colours the watch has, in black and white on the Pebble 2 Duo. Of videos you see
+the preview picture.
+
 **In a chat** one message is selected, at first the newest:
 
 | Button | On the newest message | On an older one |
@@ -104,12 +111,16 @@ in your groups, and starts a new encrypted chat if you have none with that perso
 A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a touchscreen you can also tap a message to
 answer or react to it, drag to scroll, and swipe right to go back.
 
-Opened by a message, the app closes by itself after 30 seconds. If you are using another watch app, or turned off opening
+Messages you have seen on the watch count as read in your other Matrix apps too. If a message opened the app, that happens
+once you press a button or touch the screen, so nothing is marked as read while the watch is on the table.
+
+To save the battery, the app closes by itself: 30 seconds after a message opened it, or after five minutes without a button
+press. If you are using another watch app, or turned off opening
 on the web page, you get an ordinary notification with replies and reactions.
 
 **Text size and left-handed mode:** in the Pebble app, open the settings of Wristrix. The watch does not tell apps that it
 is in left-handed mode, so choose there that the buttons are on the left. Quick replies, reactions, language and whether favourites
-come first are set on the bridge's web page.
+come first are there too, under **Replies, reactions and account**.
 
 **Letters:** the watch only has Latin letters and most emoji. Cyrillic and Greek are spelled with Latin letters, and
 what can't be shown becomes `[…]`. If your watch is set to another language, its language pack is used instead.
@@ -121,9 +132,10 @@ Apple doesn't let a message open a watch app. What works, from simple to comfort
 1. **Your Matrix app notifies, Wristrix answers.** Keep the notifications of your usual Matrix app. The Pebble app shows
    them on the watch by itself. To answer, open Wristrix: the new message is in front, one press and you speak. Put
    Wristrix on a long press of a button (on the watch: Settings → Quick Launch), then you need no menu.
-2. **A shortcut opens Wristrix for every message** (iOS 27, not tested yet). In Apple's Shortcuts app, make an automation
+2. **A shortcut opens Wristrix for every message** (iOS 27). In Apple's Shortcuts app, make an automation
    that starts when a notification from your Matrix app arrives, with the action **Launch Watch App on Watch** of the
-   Pebble app, and choose Wristrix. Allow it to run without asking and while the iPhone is locked. Then mute your Matrix app
+   Pebble app, and choose Wristrix. Allow it to run without asking. It works while
+   the iPhone is locked, too. Then mute your Matrix app
    in the Pebble app's notification settings, or its notification covers the chat. Wristrix also opens when you are using
    another watch app.
 3. **Answer inside the notification.** The watch app brings a Pebble plugin that shows its own notification on the watch

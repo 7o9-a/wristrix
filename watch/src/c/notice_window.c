@@ -4,14 +4,14 @@
 
 static Window *s_window;
 static Layer *s_layer;
-static char s_title[64], s_text[96];
+static char s_title[64], s_text[160];
 static bool s_big;
 
 static void prv_draw(Layer *layer, GContext *ctx) {
   const GRect b = layer_get_bounds(layer);
   const int16_t inset = PBL_IF_ROUND_ELSE(28, 8), w = b.size.w - 2 * inset;
-  GFont title = fonts_get_system_font(s_big ? FONT_KEY_BITHAM_42_BOLD : BIG ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD);
-  GFont text = fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_24 : FONT_KEY_GOTHIC_18);
+  GFont title = fonts_get_system_font(s_big ? (BIG ? FONT_KEY_BITHAM_42_BOLD : FONT_KEY_BITHAM_30_BLACK) : BIG ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD);
+  GFont text = fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD);
   const GRect room = GRect(0, 0, w, b.size.h);
   const int16_t th = s_title[0] ? graphics_text_layout_get_content_size(s_title, title, room, GTextOverflowModeWordWrap, GTextAlignmentCenter).h : 0;
   const int16_t xh = s_text[0] ? graphics_text_layout_get_content_size(s_text, text, room, GTextOverflowModeWordWrap, GTextAlignmentCenter).h : 0;

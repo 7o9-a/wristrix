@@ -68,12 +68,13 @@ type pairing struct {
 type pairings struct {
 	mu       sync.Mutex
 	bySecret map[string]*pairing
-	claims   map[string]claim // one-time links for the Android app
+	claims   map[string]claim // one-time links for the Android app and for the settings of a watch
 }
 
 type claim struct {
-	user id.UserID
-	at   time.Time
+	user  id.UserID
+	at    time.Time
+	watch int64 // opens a web session for this watch; 0 connects the Android app
 }
 
 const pairingLife = 10 * time.Minute
@@ -132,7 +133,7 @@ func (p *pairings) link(code string, create func(name string) (string, error)) e
 	return userError("code_unknown")
 }
 
-func (p *pairings) newClaim(user id.UserID) string {
+func (p *pairings) newClaim(user id.UserID, watch int64) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for k, c := range p.claims {
@@ -141,16 +142,16 @@ func (p *pairings) newClaim(user id.UserID) string {
 		}
 	}
 	code := randomToken()
-	p.claims[hashToken(code)] = claim{user, time.Now()}
+	p.claims[hashToken(code)] = claim{user, time.Now(), watch}
 	return code
 }
 
-func (p *pairings) claim(code string) (id.UserID, bool) {
+func (p *pairings) claim(code string, forWatch bool) (claim, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	c, ok := p.claims[hashToken(code)]
 	delete(p.claims, hashToken(code))
-	return c.user, ok && time.Since(c.at) < pairingLife
+	return c, ok && time.Since(c.at) < pairingLife && (c.watch != 0) == forWatch
 }
 
 // --- plumbing ---
@@ -346,7 +347,22 @@ func (b *Bridge) routes() http.Handler {
 		if err = b.signInPassword(r.Context(), user, in.Password, in.Lang); err != nil {
 			return err
 		}
-		if err = b.startSession(w, user); err == nil {
+		if err = b.startSession(w, user, ""); err == nil {
+			reply(w, map[string]bool{"ok": true})
+		}
+		return err
+	}))
+	// From the settings in the Pebble app: the watch is connected already, so nobody has to sign in again
+	m.HandleFunc("POST /web/login/watch", b.open(30, func(w http.ResponseWriter, r *http.Request) error {
+		in, err := body[struct{ Code string }](r)
+		if err != nil {
+			return err
+		}
+		c, ok := b.pairs.claim(in.Code, true)
+		if !ok {
+			return userError("code_unknown")
+		}
+		if err = b.startSession(w, c.user, openedBy(c.watch)); err == nil {
 			reply(w, map[string]bool{"ok": true})
 		}
 		return err
@@ -462,7 +478,7 @@ func (b *Bridge) routes() http.Handler {
 		return err
 	}))
 	m.HandleFunc("POST /web/phone", b.web(func(w http.ResponseWriter, _ *http.Request, _ *Device, a *Account) error {
-		reply(w, map[string]string{"code": b.pairs.newClaim(a.User)})
+		reply(w, map[string]string{"code": b.pairs.newClaim(a.User, 0)})
 		return nil
 	}))
 	m.HandleFunc("DELETE /web/devices/{id}", b.web(func(w http.ResponseWriter, r *http.Request, _ *Device, a *Account) error {
@@ -541,13 +557,13 @@ func (b *Bridge) routes() http.Handler {
 		if err != nil {
 			return err
 		}
-		user, ok := b.pairs.claim(in.Code)
+		c, ok := b.pairs.claim(in.Code, false)
 		if !ok {
 			return userError("code_unknown")
 		}
-		token, err := b.store.addDevice(user, "android", shorten(in.Name, 40))
+		token, err := b.store.addDevice(c.user, "android", shorten(in.Name, 40))
 		if err == nil {
-			reply(w, map[string]any{"token": token, "user": user})
+			reply(w, map[string]any{"token": token, "user": c.user})
 		}
 		return err
 	}))
@@ -587,6 +603,15 @@ func (b *Bridge) routes() http.Handler {
 		}
 		return err
 	}))
+	m.HandleFunc("GET /api/chats/{chat}/picture/{msg}", b.device(b.apiPicture))
+	m.HandleFunc("POST /api/session", b.device(func(w http.ResponseWriter, r *http.Request, a *Account) error {
+		d := b.store.deviceByToken(bearer(r))
+		if d == nil || d.Kind != "watch" {
+			return errNotFound
+		}
+		reply(w, map[string]string{"code": b.pairs.newClaim(a.User, d.ID)})
+		return nil
+	}))
 	m.HandleFunc("POST /api/chats/{chat}/send", b.device(b.apiSend))
 	m.HandleFunc("POST /api/chats/{chat}/read", b.device(func(w http.ResponseWriter, r *http.Request, a *Account) error {
 		_, room, err := b.chatOf(r, a)
@@ -594,7 +619,11 @@ func (b *Bridge) routes() http.Handler {
 			return err
 		}
 		if _, ok := person(room); !ok {
-			err = a.markRead(r.Context(), room)
+			in, e := body[struct{ Msg int64 }](r)
+			if e != nil {
+				return e
+			}
+			err = a.markRead(r.Context(), room, in.Msg)
 		}
 		if err == nil {
 			reply(w, map[string]bool{"ok": true})
@@ -637,8 +666,8 @@ func oauthState(target string) string {
 	return state
 }
 
-func (b *Bridge) startSession(w http.ResponseWriter, user id.UserID) error {
-	token, err := b.store.addDevice(user, "web", "")
+func (b *Bridge) startSession(w http.ResponseWriter, user id.UserID, name string) error {
+	token, err := b.store.addDevice(user, "web", name)
 	if err == nil {
 		b.setSession(w, token, webSessionLife)
 	}
@@ -667,7 +696,7 @@ func (b *Bridge) finishRedirect(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return b.startSession(w, id.UserID(f.User))
+	return b.startSession(w, id.UserID(f.User), "")
 }
 
 // --- web page ---
@@ -748,6 +777,7 @@ type ChatView struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	DM        bool      `json:"dm"`
+	Unread    bool      `json:"unread"`
 	Messages  []Message `json:"messages"`
 	Quick     []string  `json:"quick"`
 	Reactions []string  `json:"reactions"`
@@ -767,6 +797,9 @@ func (v *ChatView) forWatch(r *http.Request) *ChatView {
 	v.Name = forWatch(v.Name, latin(r))
 	for i := range v.Messages {
 		m := &v.Messages[i]
+		if m.Picture != nil {
+			m.Picture.Caption = forWatch(m.Picture.Caption, latin(r))
+		}
 		m.Sender, m.Text, m.Reactions = forWatch(m.Sender, latin(r)), forWatch(m.Text, latin(r)), forWatch(m.Reactions, latin(r))
 	}
 	return v
@@ -792,7 +825,7 @@ func (a *Account) chatView(ctx context.Context, handle int64, roomID id.RoomID) 
 	if err != nil {
 		return nil, err
 	}
-	return &ChatView{ID: handle, Name: roomName(room, s.Lang), DM: isDM(room), Messages: msgs, Quick: s.Quick, Reactions: s.Reactions}, nil
+	return &ChatView{ID: handle, Name: roomName(room, s.Lang), DM: isDM(room), Unread: room.UnreadMessages > 0, Messages: msgs, Quick: s.Quick, Reactions: s.Reactions}, nil
 }
 
 // How long after a notification the watchapp still opens straight on that chat.
@@ -899,7 +932,7 @@ func (b *Bridge) apiSend(w http.ResponseWriter, r *http.Request, a *Account) err
 		return userError("bad_request")
 	}
 	go func() {
-		if err := a.markRead(context.WithoutCancel(ctx), room); err != nil {
+		if err := a.markRead(context.WithoutCancel(ctx), room, 0); err != nil {
 			a.log.Warn().Err(err).Msg("Cannot mark chat as read")
 		}
 	}()

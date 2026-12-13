@@ -2,11 +2,16 @@
 
 // How long a message that opened the app by itself stays before the watchface returns
 #define IDLE_MS 30000
+// And how long the app stays open when somebody opened it and then forgot about it
+#define FORGOTTEN_MS (5 * 60 * 1000)
+// The phone stops working for the app as soon as it closes, so let it finish what was read
+#define FAREWELL_MS 1500
 
 static bool s_by_message;        // opened by the phone, closes again by itself
 static Conversation s_waiting;   // arrived while the wearer was replying to something else
 static AppTimer *s_idle;
 static AppTimer *s_patience;
+static AppTimer *s_farewell;
 
 bool opened_by_message(void) {
   return s_by_message;
@@ -18,15 +23,30 @@ bool message_waiting(void) {
 
 static bool prv_busy(void);
 
-void leave(void) {
+static void prv_leave(void *data) {
+  s_farewell = NULL;
   window_stack_pop_all(true);
+}
+
+void leave(void) {
+  if (comm_reading() && !s_farewell) {
+    s_farewell = app_timer_register(FAREWELL_MS, prv_leave, NULL);
+    return;
+  }
+  if (s_farewell) {
+    app_timer_cancel(s_farewell);  // Back again: at once
+  }
+  prv_leave(NULL);
+}
+
+void on_read(void) {
+  if (s_farewell) {
+    leave();
+  }
 }
 
 static void prv_idle(void *data) {
   s_idle = NULL;
-  if (!s_by_message) {
-    return;
-  }
   if (!prv_busy()) {
     leave();
   } else {
@@ -37,11 +57,8 @@ static void prv_idle(void *data) {
 static void prv_restart_idle(void) {
   if (s_idle) {
     app_timer_cancel(s_idle);
-    s_idle = NULL;
   }
-  if (s_by_message) {
-    s_idle = app_timer_register(IDLE_MS, prv_idle, NULL);
-  }
+  s_idle = app_timer_register(s_by_message ? IDLE_MS : FORGOTTEN_MS, prv_idle, NULL);
 }
 
 void activity(void) {
@@ -118,7 +135,11 @@ void on_status(Status status, const char *text) {
     case STATUS_SIGNED_OUT:
       stay();
       chat_window_close();
-      notice_show(str(S_SIGNED_OUT), text, false);
+      if (text[0]) {
+        notice_show(str(S_SIGNED_OUT), text, false);
+      } else {
+        notice_show("Wristrix", str(S_SETUP), false);
+      }
       break;
     case STATUS_OFFLINE:
       chat_window_note(str(S_OFFLINE));
@@ -134,7 +155,7 @@ void on_status(Status status, const char *text) {
 }
 
 void on_pair(const char *code, const char *address) {
-  char title[8], text[96];
+  char title[8], text[160];
   snprintf(title, sizeof(title), "%.3s %s", code, strlen(code) > 3 ? code + 3 : "");
   snprintf(text, sizeof(text), "%s %s", str(S_PAIR), address);
   stay();
@@ -146,7 +167,7 @@ void on_pair(const char *code, const char *address) {
 }
 
 void on_chats(void) {
-  if (s_by_message && chat_window_on_top() && chat_window_chat() == -1) {
+  if (chat_window_on_top() && chat_window_chat() == -1) {
     chat_window_close();  // nothing new after all: show the list
   }
   list_window_reload();
@@ -168,6 +189,10 @@ void on_send_failed(Command cmd) {
     find_unreachable();
   } else if (cmd == CMD_CHAT) {
     chat_window_note(str(S_NO_PHONE));
+  } else if (cmd == CMD_PICTURE) {
+    picture_unreachable();
+  } else if (cmd == CMD_READ) {
+    on_read();
   }
 }
 
@@ -194,8 +219,8 @@ int main(void) {
   list_window_push();
   if (s_by_message) {
     chat_window_open(-1, "Wristrix");
-    prv_restart_idle();
   }
+  prv_restart_idle();
   s_patience = app_timer_register(15000, prv_no_answer, NULL);
   app_focus_service_subscribe_handlers((AppFocusHandlers){.did_focus = prv_focus});
 

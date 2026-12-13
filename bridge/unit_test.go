@@ -126,12 +126,18 @@ func TestPairing(t *testing.T) {
 	if _, known := p.poll(secret); known {
 		t.Error("the token is handed out twice")
 	}
-	claim := p.newClaim("@anna:example.org")
-	if user, ok := p.claim(claim); !ok || user != "@anna:example.org" {
+	claim := p.newClaim("@anna:example.org", 0)
+	if c, ok := p.claim(claim, false); !ok || c.user != "@anna:example.org" {
 		t.Error("claim failed")
 	}
-	if _, ok := p.claim(claim); ok {
+	if _, ok := p.claim(claim, false); ok {
 		t.Error("a claim works twice")
+	}
+	if _, ok := p.claim(p.newClaim("@anna:example.org", 0), true); ok {
+		t.Error("the code for a phone opens a web session")
+	}
+	if _, ok := p.claim(p.newClaim("@anna:example.org", 7), false); ok {
+		t.Error("the code for a web session connects a phone")
 	}
 }
 

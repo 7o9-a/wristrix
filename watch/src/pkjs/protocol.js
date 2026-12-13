@@ -1,7 +1,8 @@
 // Message layout shared with src/c/app.h
 
-var Type = { STATUS: 1, PAIR: 2, CHATS: 3, CHAT: 4, MESSAGES: 5, QUICK: 6, REACTIONS: 7, SENT: 8, FOUND: 9, LOOK: 10 };
-var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6, FIND: 7 };
+var Type = { STATUS: 1, PAIR: 2, CHATS: 3, CHAT: 4, MESSAGES: 5, QUICK: 6, REACTIONS: 7, SENT: 8, FOUND: 9, LOOK: 10,
+  PICTURE: 11, HOLD: 12, READ: 13 };
+var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6, FIND: 7, PICTURE: 8 };
 var Status = { OK: 0, OFFLINE: 1, SIGNED_OUT: 2, LOADING: 3 };
 var Flag = { DM: 1, OWN: 2, INCOMING: 4, UNREAD: 8, FAVOURITE: 16 };
 
@@ -17,6 +18,7 @@ var MAX_MESSAGES = 20;  // 12 on the Pebble 2 Duo
 var MAX_FOUND = 8;
 var MAX_OPTIONS = 10;
 var CHUNK_BYTES = 900;
+var PICTURE_BYTES = 1100;
 
 var RECORD_SEP = '\x1e';
 var FIELD_SEP = '\x1f';
@@ -95,13 +97,45 @@ function encodeFound(found) {
   }));
 }
 
-function encodeChat(chat, incoming, limit) {
-  var flags = (chat.dm ? Flag.DM : 0) | (incoming ? Flag.INCOMING : 0);
+// The room a picture gets on the watch: as big as fits, but small ones at most twice their size
+function pictureSize(picture, box) {
+  var w = picture.w || box.w, h = picture.h || box.h;
+  var scale = Math.min(box.w / w, box.h / h, 2);
+  return { w: Math.max(Math.round(w * scale), 8), h: Math.max(Math.round(h * scale), 8) };
+}
+
+function encodeChat(chat, incoming, limit, box) {
+  var flags = (chat.dm ? Flag.DM : 0) | (incoming ? Flag.INCOMING : 0) | (chat.unread ? Flag.UNREAD : 0);
   return [{ Type: Type.CHAT, Id: chat.id, Flags: flags, Text: truncateUtf8(clean(chat.name), NAME_LEN - 1) }].concat(
     encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, chat.messages.slice(-(limit || MAX_MESSAGES)).map(function (m) {
+      var text = clean(m.picture && box ? m.picture.caption : m.text, true);
+      if (m.reactions) text += (text ? ' ' : '') + '[' + clean(m.reactions) + ']';
+      var size = m.picture && box ? pictureSize(m.picture, box) : { w: 0, h: 0 };
       return [m.id, m.own ? Flag.OWN : 0, Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
-        truncateUtf8(clean(m.text, true) + (m.reactions ? ' [' + clean(m.reactions) + ']' : ''), TEXT_LEN - 1)];
+        truncateUtf8(text, TEXT_LEN - 1), size.w, size.h];
     })));
+}
+
+// bytes: array of numbers. Without any, the watch knows that there is nothing to show.
+function encodePicture(id, w, h, bytes) {
+  var messages = [];
+  for (var at = 0; at === 0 || at < bytes.length; at += PICTURE_BYTES) {
+    var m = { Type: Type.PICTURE, Id: id, Index: at, Count: bytes.length, Op: w * 65536 + h };
+    if (bytes.length) m.Data = bytes.slice(at, at + PICTURE_BYTES);
+    messages.push(m);
+  }
+  return messages;
+}
+
+function fromBase64(str) {
+  var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var out = [], bits = 0, n = 0;
+  for (var i = 0; i < str.length && str[i] !== '='; i++) {
+    bits = (bits << 6 | letters.indexOf(str[i])) & 0xffff;
+    n += 6;
+    if (n >= 8) { n -= 8; out.push(bits >> n & 255); }
+  }
+  return out;
 }
 
 function encodeOptions(type, options) {
@@ -123,7 +157,13 @@ MessageQueue.prototype.push = function (messages, slot) {
   if (slot) {
     self.queue = self.queue.filter(function (q, i) { return (i === 0 && self.busy) || q.slot !== slot; });
   }
-  messages.forEach(function (m) { self.queue.push({ msg: m, tries: 0, slot: slot }); });
+  var items = messages.map(function (m) { return { msg: m, tries: 0, slot: slot }; });
+  // Pictures are long and can wait: everything else goes first.
+  var at = self.queue.length;
+  if (slot !== 'picture') {
+    while (at > (self.busy ? 1 : 0) && self.queue[at - 1].slot === 'picture') at--;
+  }
+  self.queue.splice.apply(self.queue, [at, 0].concat(items));
   self.next();
 };
 
@@ -141,6 +181,7 @@ MessageQueue.prototype.next = function () {
     if (++item.tries >= 4) {
       console.log('Dropping message after 4 attempts');
       self.queue.shift();
+      if (self.dropped) self.dropped();
     }
     setTimeout(function () { self.next(); }, 200 * item.tries);
   });
@@ -149,5 +190,6 @@ MessageQueue.prototype.next = function () {
 module.exports = {
   Type: Type, Cmd: Cmd, Status: Status, Flag: Flag, CHUNK_BYTES: CHUNK_BYTES, OPTION_LEN: OPTION_LEN,
   clean: clean, utf8Length: utf8Length, truncateUtf8: truncateUtf8, encodeChunks: encodeChunks,
+  pictureSize: pictureSize, encodePicture: encodePicture, fromBase64: fromBase64,
   encodeChats: encodeChats, encodeChat: encodeChat, encodeFound: encodeFound, encodeOptions: encodeOptions, MessageQueue: MessageQueue
 };

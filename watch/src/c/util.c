@@ -39,19 +39,21 @@ static int s_lang;
 static const char *const s_strings[2][S_COUNT] = {
   {
     [S_LOADING] = "Loading…", [S_NO_PHONE] = "Can’t reach your phone", [S_OFFLINE] = "No connection to your bridge",
-    [S_SIGNED_OUT] = "Please sign in again at", [S_PAIR] = "Type this code at", [S_YOU] = "You", [S_SENDING] = "Sending…",
+    [S_SIGNED_OUT] = "Please sign in again at", [S_PAIR] = "Open the settings of Wristrix in the Pebble app. Or enter this at", [S_YOU] = "You", [S_SENDING] = "Sending…",
     [S_SENT] = "Sent", [S_NOT_SENT] = "Not sent\nSelect: try again", [S_NO_CHATS] = "No chats yet",
     [S_EMPTY] = "No messages", [S_FAVOURITES] = "Favourites", [S_RECENT] = "Recent", [S_NEW] = "New message",
     [S_WHO] = "Say a name", [S_SEARCHING] = "Searching…", [S_NOBODY] = "Nobody found\nSelect: try again", [S_CHOOSE] = "To whom?",
     [S_SPEAK] = "Speak", [S_QUICK] = "Quick reply", [S_ANSWER] = "Answer this", [S_START] = "Select: speak your message",
+    [S_PHOTO] = "Photo", [S_SETUP] = "To get started, open the settings of Wristrix in the Pebble app",
   },
   {
     [S_LOADING] = "Lädt…", [S_NO_PHONE] = "Handy nicht erreichbar", [S_OFFLINE] = "Keine Verbindung zur Bridge",
-    [S_SIGNED_OUT] = "Bitte neu anmelden auf", [S_PAIR] = "Code eingeben auf", [S_YOU] = "Du", [S_SENDING] = "Sendet…",
+    [S_SIGNED_OUT] = "Bitte neu anmelden auf", [S_PAIR] = "Öffne in der Pebble-App die Einstellungen von Wristrix. Oder Code eingeben auf", [S_YOU] = "Du", [S_SENDING] = "Sendet…",
     [S_SENT] = "Gesendet", [S_NOT_SENT] = "Nicht gesendet\nMitte: nochmal", [S_NO_CHATS] = "Noch keine Chats",
     [S_EMPTY] = "Keine Nachrichten", [S_FAVOURITES] = "Favoriten", [S_RECENT] = "Zuletzt", [S_NEW] = "Neue Nachricht",
     [S_WHO] = "Namen sagen", [S_SEARCHING] = "Sucht…", [S_NOBODY] = "Niemand gefunden\nMitte: nochmal", [S_CHOOSE] = "An wen?",
     [S_SPEAK] = "Sprechen", [S_QUICK] = "Schnellantwort", [S_ANSWER] = "Darauf antworten", [S_START] = "Mitte: Nachricht sprechen",
+    [S_PHOTO] = "Foto", [S_SETUP] = "Zum Einrichten öffne in der Pebble-App die Einstellungen von Wristrix",
   },
 };
 

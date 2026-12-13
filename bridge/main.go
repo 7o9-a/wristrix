@@ -18,15 +18,16 @@ import (
 )
 
 type Bridge struct {
-	cfg   *Config
-	log   zerolog.Logger
-	store *Store
-	hub   *Hub
-	push  *Push
-	locks keyLocks
-	limit *limiter
-	pairs *pairings
-	flows *loginFlows
+	cfg      *Config
+	log      zerolog.Logger
+	store    *Store
+	hub      *Hub
+	push     *Push
+	locks    keyLocks
+	limit    *limiter
+	pairs    *pairings
+	pictures pictures
+	flows    *loginFlows
 
 	mu       sync.Mutex
 	accounts map[id.UserID]*Account

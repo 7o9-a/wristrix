@@ -14,7 +14,11 @@ function Core(deps) {
   this.lang = deps.lang;
   this.messages = deps.messages;    // how many of a chat the watch has room for
   this.latin = deps.latin !== false;  // the watch has only Latin letters
+  this.box = deps.box;              // the most room for a picture, and the colours for it
   this.queue = new P.MessageQueue(deps.send);
+  this.sent = {};                   // what the watch already has, by slot
+  var self = this;
+  this.queue.dropped = function () { self.sent = {}; };
   this.current = null;              // chat open on the watch
   this.socket = null;
   this.retry = 0;
@@ -33,8 +37,16 @@ Core.prototype.api = function (method, path, body, callback) {
   this.request(method, this.server() + '/api/' + path, this.token(), body, callback);
 };
 
+// Sends something unless the watch has just that already. The radio is what costs the battery most.
+Core.prototype.update = function (messages, slot) {
+  var now = JSON.stringify(messages);
+  if (this.sent[slot] === now) return;
+  this.sent[slot] = now;
+  this.queue.push(messages, slot);
+};
+
 Core.prototype.status = function (status, text) {
-  this.queue.push([{ Type: P.Type.STATUS, Flags: status, Lang: this.lang === 'de' ? 1 : 0, Text: text || '' }], 'status');
+  this.update([{ Type: P.Type.STATUS, Flags: status, Lang: this.lang === 'de' ? 1 : 0, Text: text || '' }], 'status');
 };
 
 Core.prototype.host = function () { return this.server().replace(/^https?:\/\//, ''); };
@@ -55,26 +67,34 @@ Core.prototype.failed = function (code) {
 
 // --- linking ---
 
+Core.prototype.hasServer = function () { return this.server() !== 'https://bridge' + '.invalid'; };
+
 Core.prototype.pair = function () {
   var self = this;
   if (self.pairing) return;
-  self.pairing = { secret: '' };
+  if (!self.hasServer()) return self.status(P.Status.SIGNED_OUT, '');  // the settings ask for the address
+  var pairing = self.pairing = { secret: '' };
   self.request('POST', self.server() + '/api/pair', '', { name: self.device }, function (code, res) {
+    if (self.pairing !== pairing) return;  // another bridge was set meanwhile
     if (code !== 200) {
       self.pairing = null;
       self.status(P.Status.OFFLINE, '');
       return self.reopen();
     }
     self.pairing.secret = res.secret;
+    self.pairing.code = res.code;
+    self.sent = {};
     self.queue.push([{ Type: P.Type.PAIR, Lang: self.lang === 'de' ? 1 : 0, Text: res.code + '\x1f' + res.url }], 'status');
     self.pollPair();
   });
 };
 
 Core.prototype.pollPair = function () {
-  var self = this;
+  var self = this, pairing = self.pairing;
   self.later(function () {
-    self.request('GET', self.server() + '/api/pair', self.pairing.secret, null, function (code, res) {
+    if (self.pairing !== pairing) return;
+    self.request('GET', self.server() + '/api/pair', pairing.secret, null, function (code, res) {
+      if (self.pairing !== pairing) return;
       if (code === 200 && res.token) {
         self.pairing = null;
         self.storage.setItem('token', res.token);
@@ -96,6 +116,15 @@ Core.prototype.pollPair = function () {
 Core.prototype.open = function () {
   var self = this;
   if (!self.token()) return self.pair();
+  var reads = self.reads();
+  for (var chat in reads) {  // the app was closed too early last time
+    return self.read(Number(chat), reads[chat], function (ok) { if (ok) self.open(); else self.load(); });
+  }
+  self.load();
+};
+
+Core.prototype.load = function () {
+  var self = this;
   self.api('GET', 'open', null, function (code, res) {
     if (self.failed(code)) {
       if (code !== 403) self.reopen();
@@ -108,7 +137,7 @@ Core.prototype.open = function () {
     self.status(P.Status.OK);
     self.look();
     if (res.focus) self.showChat(res.focus, true);
-    self.queue.push(P.encodeChats(res.chats), 'chats');
+    self.update(P.encodeChats(res.chats), 'chats');
     self.connect();
   });
 };
@@ -124,18 +153,23 @@ Core.prototype.reopen = function () {
   }, 3000 * self.reopens);
 };
 
-Core.prototype.showChat = function (chat, incoming) {
+// again: the watch shows this chat already, so it only needs changes
+Core.prototype.showChat = function (chat, incoming, again) {
   this.current = chat.id;
-  this.queue.push(P.encodeOptions(P.Type.QUICK, chat.quick), 'quick');
-  this.queue.push(P.encodeOptions(P.Type.REACTIONS, chat.reactions), 'reactions');
-  this.queue.push(P.encodeChat(chat, incoming, this.messages), 'chat');
+  this.update(P.encodeOptions(P.Type.QUICK, chat.quick), 'quick');
+  this.update(P.encodeOptions(P.Type.REACTIONS, chat.reactions), 'reactions');
+  var messages = P.encodeChat(chat, incoming, this.messages, this.box), content = JSON.stringify([chat.id, messages.slice(1)]);
+  if (again && this.sent.chat === content) return;
+  this.sent.chat = content;
+  this.queue.push(messages, 'chat');
 };
 
-Core.prototype.loadChat = function (id, incoming) {
+Core.prototype.loadChat = function (id, incoming, again) {
   var self = this;
   self.api('GET', 'chats/' + id, null, function (code, res) {
     if (self.failed(code)) return;
-    self.showChat(res, incoming);
+    if (again && self.current !== id) return;  // the wearer went on to another chat
+    self.showChat(res, incoming, again);
   });
 };
 
@@ -145,7 +179,7 @@ Core.prototype.loadChats = function () {
   self.chatsTimer = self.later(function () {
     self.chatsTimer = null;
     self.api('GET', 'chats', null, function (code, res) {
-      if (code === 200) self.queue.push(P.encodeChats(res.chats), 'chats');
+      if (code === 200) self.update(P.encodeChats(res.chats), 'chats');
     });
   }, 800);
 };
@@ -161,7 +195,7 @@ Core.prototype.deliver = function (chat, op, body) {
       }
       self.queue.push([{ Type: P.Type.SENT, Op: op, Flags: code === 200 ? 1 : 0 }]);
       if (code === 200) {
-        if (self.current === chat) self.loadChat(chat, false);
+        if (self.current === chat) self.loadChat(chat, false, true);
       } else {
         self.failed(code === 200 || code === 400 || code === 404 ? 200 : code);
       }
@@ -203,7 +237,7 @@ Core.prototype.onLive = function (e) {
     this.loadChat(e.message.chat, true);
     this.loadChats();
   } else if (e.type === 'chat' || e.type === 'dismiss') {
-    if (e.type === 'chat' && e.chat === this.current && !this.incoming[e.chat]) this.loadChat(e.chat, false);
+    if (e.type === 'chat' && e.chat === this.current && !this.incoming[e.chat]) this.loadChat(e.chat, false, true);
     this.loadChats();
   }
 };
@@ -215,15 +249,49 @@ Core.prototype.shown = function (chat) {
   if (seq && this.socket && this.socket.readyState === 1) this.socket.send(JSON.stringify({ shown: seq }));
 };
 
+// --- what was read ---
+
+// Kept until the bridge has it, because the Pebble app stops this script as soon as the watch app closes.
+Core.prototype.reads = function () {
+  try { return JSON.parse(this.storage.getItem('reads')) || {}; } catch (e) { return {}; }
+};
+
+Core.prototype.read = function (chat, msg, done) {
+  var self = this, reads = self.reads();
+  reads[chat] = msg;
+  self.storage.setItem('reads', JSON.stringify(reads));
+  self.api('POST', 'chats/' + chat + '/read', { msg: msg }, function (code) {
+    var ok = code === 200 || code === 400 || code === 404;
+    var left = self.reads();
+    if (ok && left[chat] === msg) {
+      delete left[chat];
+      self.storage.setItem('reads', JSON.stringify(left));
+    }
+    done(ok);
+  });
+};
+
+// --- pictures ---
+
+Core.prototype.picture = function (chat, msg, size) {
+  var self = this, w = size >> 16, h = size & 65535;
+  self.api('GET', 'chats/' + chat + '/picture/' + msg + '?w=' + w + '&h=' + h + '&colors=' + self.box.colors, null, function (code, res) {
+    self.queue.push(code === 200 ? P.encodePicture(msg, res.w, res.h, P.fromBase64(res.data)) : P.encodePicture(msg, 0, 0, []), 'picture');
+  });
+};
+
 // --- requests from the watch ---
 
 Core.prototype.onAppMessage = function (m) {
   switch (m.Type) {
     case P.Cmd.HELLO:
       this.current = null;
+      this.sent = {};
       this.open();
       break;
     case P.Cmd.CHAT:
+      this.current = m.Id;
+      this.sent.status = null;  // it waits for an answer, also the same one again
       this.loadChat(m.Id, false);
       break;
     case P.Cmd.SEND:
@@ -233,7 +301,11 @@ Core.prototype.onAppMessage = function (m) {
       this.deliver(m.Id, m.Op, { react: m.Text, msg: m.Msg });
       break;
     case P.Cmd.READ:
-      this.api('POST', 'chats/' + m.Id + '/read', {}, function () {});
+      var self = this;
+      this.read(m.Id, m.Msg || 0, function () { self.queue.push([{ Type: P.Type.READ }]); });
+      break;
+    case P.Cmd.PICTURE:
+      this.picture(m.Id, m.Msg, m.Op);
       break;
     case P.Cmd.FIND:
       this.find(m.Text);
@@ -268,13 +340,21 @@ Core.prototype.find = function (said) {
 
 // --- settings page ---
 
-Core.prototype.onPageMessage = function (m) {
+// Answers with respond(), at once or later.
+Core.prototype.onPageMessage = function (m, respond) {
+  var self = this;
+  self.queue.push([{ Type: P.Type.HOLD }], 'hold');  // without the watch app, the settings go nowhere
+  if (m && m.type === 'session') {  // the bridge's page wants to know who wears this watch
+    return self.api('POST', 'session', {}, function (code, res) { respond({ code: code === 200 ? res.code : '' }); });
+  }
   if (m && m.type === 'server') {
     var server = String(m.server || '').trim().replace(/\/+$/, '');
     if (server && !/^https?:\/\//.test(server)) server = 'https://' + server;
     if (server !== this.server()) {
       this.storage.setItem('server', server);
       this.storage.removeItem('token');
+      this.storage.removeItem('reads');
+      this.pairing = null;
       if (this.socket) { var ws = this.socket; this.socket = null; ws.close(); }
       this.open();
     }
@@ -287,8 +367,8 @@ Core.prototype.onPageMessage = function (m) {
     this.storage.setItem('left', m.left ? '1' : '');
     this.look();
   }
-  var known = this.server() !== 'https://bridge' + '.invalid';
-  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang, size: this.size(), left: this.left() };
+  respond({ server: this.hasServer() ? this.server() : '', linked: !!this.token(), code: this.pairing && this.pairing.code || '',
+    lang: this.lang, size: this.size(), left: this.left() });
 };
 
 module.exports = { Core: Core };

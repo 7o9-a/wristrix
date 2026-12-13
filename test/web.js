@@ -84,24 +84,59 @@ const { mkdirSync } = require('node:fs');
   await shot(page, '4-home-android');
   console.log('problems:', page.problems);
 
-  // The settings page inside the Pebble app, with a stand-in for that app
-  const settings = await (await browser.newContext({ locale: 'de-DE', viewport: { width: 390, height: 700 } })).newPage();
-  settings.on('pageerror', (e) => page.problems.push(String(e)));
-  await settings.addInitScript(() => {
-    window.sent = [];
-    window.Pebble = {
-      addEventListener: (name, f) => setTimeout(() => f({ target: 'pkjs' }), 50),
-      sendMessage: (to, m) => { window.sent.push(m); return Promise.resolve({ server: 'https://pebble.test', linked: true, lang: 'de', size: m.type === 'size' ? m.size : 1, left: !!m.left }); }
-    };
+  // Everything from the settings inside the Pebble app: with the script that runs next to the watch, but a stand-in for that app
+  const { Core } = require('./core');
+  const stored = {}, toWatch = [];
+  const api = await browser.newContext({ ignoreHTTPSErrors: true });
+  const core = new Core({
+    storage: { getItem: (k) => (k in stored ? stored[k] : null), setItem: (k, v) => { stored[k] = v; }, removeItem: (k) => { delete stored[k]; } },
+    request: (method, url, token, data, done) => {
+      api.request.fetch(url, { method, data: data || undefined, headers: token ? { Authorization: 'Bearer ' + token } : {} })
+        .then(async (r) => done(r.status(), await r.json().catch(() => ({}))), () => done(0, {}));
+    },
+    openSocket: () => ({ readyState: 0, send() {}, close() {} }), later: setTimeout, device: 'Pebble Round 2', lang: 'de', box: { w: 176, h: 136, colors: 16 },
+    send: (m, ack) => { toWatch.push(m); setImmediate(ack); }
   });
-  await settings.goto('file:///t/settings.html');
-  await settings.waitForFunction(() => document.getElementById('server').value);
+  const inPebbleApp = async () => {
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'de-DE', viewport: { width: 390, height: 700 }, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15' });
+    await context.exposeFunction('toCore', (m) => new Promise((done) => { core.onPageMessage(m, done); }));
+    await context.addInitScript(() => {
+      window.Pebble = { addEventListener: (name, f) => setTimeout(() => f({ target: 'pkjs' }), 50), sendMessage: (to, m) => window.toCore(m) };
+    });
+    const p = await context.newPage();
+    p.on('pageerror', (e) => page.problems.push(String(e)));
+    await p.goto('file:///t/settings.html');
+    return p;
+  };
+  core.open();
+  let settings = await inPebbleApp();
+  await settings.waitForSelector('#bridge[open]');
+  await shot(settings, '6-pebble-app-first');
+  await settings.fill('#server', 'pebble.test');
+  await settings.click('#save');
+  await settings.waitForSelector('#go:not([hidden])');
+  await shot(settings, '7-pebble-app-signin');
+  await settings.click('#go');
+  await settings.waitForURL('https://pebble.test/');
+  await settings.waitForSelector('#signin:not([hidden])');
+  await signIn(settings);
+  await settings.waitForSelector('#home:not([hidden])');
+  await settings.waitForFunction(() => document.querySelectorAll('#watches li').length === 2);
+  await settings.waitForSelector('#link-form', { state: 'hidden' });
+  await shot(settings, '8-pebble-app-home');
+  for (let i = 0; i < 50 && !stored.token; i++) await settings.waitForTimeout(200);
+  assert.ok(stored.token, 'the watch was connected without typing a code');
+
+  settings = await inPebbleApp(); // another time, signed in as the wearer of the watch
+  await settings.waitForSelector('#go:not([hidden])');
   assert.equal(await settings.inputValue('#size'), '1');
   await settings.selectOption('#size', { label: 'Groß' });
-  assert.deepEqual(await settings.evaluate(() => window.sent.at(-1)), { type: 'size', size: 2 });
   await settings.selectOption('#left', { label: 'Links' });
-  assert.deepEqual(await settings.evaluate(() => window.sent.at(-1)), { type: 'left', left: true });
-  await shot(settings, '8-pebble-app-settings');
+  await settings.waitForTimeout(300);
+  assert.equal(toWatch.at(-1).Flags, 6);
+  await shot(settings, '9-pebble-app-settings');
+  await settings.click('#go');
+  await settings.waitForSelector('#home:not([hidden])');
   assert.deepEqual(page.problems, []);
 
   for (const file of ['wristrix.pbw', 'wristrix.apk']) {
@@ -117,8 +152,8 @@ const { mkdirSync } = require('node:fs');
   await page.waitForSelector('#home:not([hidden])');
   await shot(page, '5-home-iphone');
   console.log('problems:', page.problems);
-  page.on('dialog', (d) => d.accept());
   await page.click('#disconnect');
+  await page.click('#disconnect-yes');
   await page.waitForSelector('#signin:not([hidden])');
   await browser.close();
   console.log('web page works');

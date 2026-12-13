@@ -28,6 +28,8 @@ static Layer *s_content;
 static Conversation s_chat;
 static char s_note[64];        // shown instead of messages
 static bool s_loaded;
+static bool s_unread;
+static AppTimer *s_picture_timer;
 static Animation *s_moving;
 static int16_t s_tops[MAX_MESSAGES], s_heights[MAX_MESSAGES];
 #if defined(PBL_ROUND)
@@ -72,6 +74,11 @@ static int16_t prv_side(int16_t x) {
   return look_left() ? PBL_DISPLAY_WIDTH - 1 - x : x;
 }
 
+// A picture goes between the name and the text.
+static int16_t prv_picture_h(int i) {
+  return s_chat.messages[i].pic_h ? s_chat.messages[i].pic_h + 6 : 0;
+}
+
 // Text that follows a round screen. in_page is where it starts below the header when its page is in view.
 static GTextAttributes *prv_flow(int16_t in_page) {
 #if defined(PBL_ROUND)
@@ -90,14 +97,18 @@ static GRect prv_text_box(int16_t y, int16_t h) {
 }
 
 static int16_t prv_height(int i, int16_t in_page, bool active) {
-  GTextAttributes *flow = prv_flow(in_page + prv_head_h());
+  const int16_t before = prv_head_h() + prv_picture_h(i);
+  if (!s_chat.messages[i].text[0] && s_chat.messages[i].pic_h) {
+    return before;
+  }
+  GTextAttributes *flow = prv_flow(in_page + before);
   const GSize size = graphics_text_layout_get_content_size_with_attributes(
     s_chat.messages[i].text, fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
     PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), flow);
   if (flow) {
     graphics_text_attributes_destroy(flow);
   }
-  return prv_head_h() + size.h + (active ? look()->active_h : look()->text_h) / 5;  // the size leaves out what hangs below the line
+  return before + size.h + (active ? look()->active_h : look()->text_h) / 5;  // the size leaves out what hangs below the line
 }
 
 #if defined(PBL_ROUND)
@@ -155,7 +166,8 @@ static void prv_layout(void) {
     if (alone > VIEW_H) {
       s_pages += (alone + VIEW_H - 1) / VIEW_H;
     } else {
-      while (first > 0 && prv_fits(first - 1, last)) {
+      // A picture needs the middle of the screen, where it is wide
+      while (first > 0 && !s_chat.messages[last].pic_h && !s_chat.messages[first - 1].pic_h && prv_fits(first - 1, last)) {
         first--;
       }
       s_pages++;
@@ -220,11 +232,48 @@ static void prv_move(int16_t y, bool animated) {
   animation_schedule(s_moving);
 }
 
+bool chat_window_sees(int32_t message) {
+  for (int i = 0; s_window && i < s_chat.count; i++) {
+    if (s_chat.messages[i].id == message) {
+      const int16_t top = s_tops[i] + prv_head_h();
+      return top < s_target + VIEW_H && top + prv_picture_h(i) > s_target;
+    }
+  }
+  return false;
+}
+
+static void prv_fetch_pictures(void *data) {
+  s_picture_timer = NULL;
+  for (int i = s_chat.count - 1; i >= 0; i--) {
+    const Message *m = &s_chat.messages[i];
+    if (m->pic_h && chat_window_sees(m->id)) {
+      picture_want(s_chat.id, m->id, m->pic_w, m->pic_h);
+    }
+  }
+}
+
+// Not while somebody is only passing by
+static void prv_pictures_soon(void) {
+  if (s_picture_timer) {
+    app_timer_reschedule(s_picture_timer, 300);
+  } else {
+    s_picture_timer = app_timer_register(300, prv_fetch_pictures, NULL);
+  }
+}
+
+void chat_window_picture(void) {
+  if (s_window && window_is_loaded(s_window)) {
+    layer_mark_dirty(s_content);
+    prv_pictures_soon();
+  }
+}
+
 static void prv_scroll_to(int16_t y, bool animated) {
   s_target = y < 0 ? 0 : y > s_max ? s_max : y;
   prv_move(s_target, animated);
   layer_mark_dirty(s_frame);
   layer_mark_dirty(s_content);
+  prv_pictures_soon();
 }
 
 static void prv_show_selected(bool from_below, bool animated) {
@@ -409,6 +458,24 @@ static void prv_draw_mark(GContext *ctx, int i) {
 #endif
 }
 
+static void prv_draw_picture(GContext *ctx, const Message *m, int16_t y) {
+  GRect box = GRect(PBL_IF_ROUND_ELSE((PBL_DISPLAY_WIDTH - m->pic_w) / 2, prv_text_box(0, 0).origin.x), y, m->pic_w, m->pic_h);
+  GBitmap *bitmap = picture_get(m->id);
+  if (bitmap) {
+    GRect size = gbitmap_get_bounds(bitmap);
+    grect_align(&size, &box, GAlignCenter, true);
+    graphics_draw_bitmap_in_rect(ctx, bitmap, size);
+    return;
+  }
+  graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorBlack));
+  graphics_context_set_stroke_width(ctx, 1);
+  graphics_draw_rect(ctx, box);
+  box.origin.y += (box.size.h - look()->small_h) / 2 - 2;
+  box.size.h = look()->small_h + 4;
+  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorBlack));
+  graphics_draw_text(ctx, str(S_PHOTO), fonts_get_system_font(look()->small), box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+}
+
 static void prv_draw_message(GContext *ctx, int i) {
   const Message *m = &s_chat.messages[i];
   const bool own = m->flags & FLAG_OWN, selected = i == s_selected;
@@ -440,9 +507,16 @@ static void prv_draw_message(GContext *ctx, int i) {
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
   graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
+  if (m->pic_h) {
+    prv_draw_picture(ctx, m, y + head + 3);
+  }
+  if (!m->text[0]) {
+    return;
+  }
+  const int16_t before = head + prv_picture_h(i);
   graphics_context_set_text_color(ctx, GColorBlack);
-  GTextAttributes *flow = prv_flow(y % VIEW_H + head);
-  graphics_draw_text(ctx, m->text, fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(y + head - 2, s_heights[i] + look()->active_h),
+  GTextAttributes *flow = prv_flow(y % VIEW_H + before);
+  graphics_draw_text(ctx, m->text, fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
                      GTextOverflowModeWordWrap, align, flow);
   if (flow) {
     graphics_text_attributes_destroy(flow);
@@ -475,6 +549,28 @@ static bool prv_too_soon(void) {
   return (s - s_shown_s) * 1000 + ms - s_shown_ms < 500;
 }
 
+// The wearer has seen the messages, so the other Matrix apps may know. A message that opened the app is not
+// read as long as nobody does anything: the watch may be off the wrist.
+static void prv_read(void) {
+  if (!s_unread || !s_chat.count) {
+    return;
+  }
+  s_unread = false;
+  comm_read(s_chat.id, s_chat.messages[s_chat.count - 1].id);
+  for (int i = 0; i < g_model.count; i++) {
+    if (g_model.chats[i].id == s_chat.id) {
+      g_model.chats[i].flags &= ~FLAG_UNREAD;
+    }
+  }
+}
+
+static void prv_used(void) {
+  activity();
+  if (!prv_too_soon()) {
+    prv_read();
+  }
+}
+
 static void prv_actions(void) {
   actions_window_push(s_chat.id, s_chat.messages[s_selected].id, prv_newest());
 }
@@ -488,14 +584,14 @@ static void prv_answer(void) {
 }
 
 static void prv_select(ClickRecognizerRef ref, void *context) {
-  activity();
+  prv_used();
   if (!prv_too_soon()) {
     prv_answer();
   }
 }
 
 static void prv_hold(ClickRecognizerRef ref, void *context) {
-  activity();
+  prv_used();
   if (s_chat.count && !prv_too_soon()) {
     vibes_short_pulse();
     prv_actions();
@@ -503,7 +599,7 @@ static void prv_hold(ClickRecognizerRef ref, void *context) {
 }
 
 static void prv_up(ClickRecognizerRef ref, void *context) {
-  activity();
+  prv_used();
   if (!s_chat.count || prv_too_soon()) {
     return;
   }
@@ -524,18 +620,12 @@ static void prv_go_down(bool repeating) {
     prv_show_selected(false, true);
   } else if (!repeating) {
     stay();  // in the app, also when a message opened it
-    comm_command(CMD_READ, s_chat.id);
-    for (int i = 0; i < g_model.count; i++) {
-      if (g_model.chats[i].id == s_chat.id) {
-        g_model.chats[i].flags &= ~FLAG_UNREAD;
-      }
-    }
     window_stack_pop(true);
   }
 }
 
 static void prv_down(ClickRecognizerRef ref, void *context) {
-  activity();
+  prv_used();
   if (s_chat.count && !prv_too_soon()) {
     prv_go_down(click_recognizer_is_repeating(ref));
   }
@@ -550,6 +640,7 @@ static void prv_go_back(void) {
 }
 
 static void prv_back(ClickRecognizerRef ref, void *context) {
+  prv_used();
   prv_go_back();
 }
 
@@ -570,7 +661,7 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
   if (event != RecognizerEvent_Completed) {
     return;
   }
-  activity();
+  prv_used();
   if (prv_too_soon()) {
     return;
   }
@@ -623,7 +714,7 @@ static void prv_panned(const Recognizer *recognizer, RecognizerEvent event) {
   const int16_t dy = pan_recognizer_get_delta_since_start(recognizer).y;
   switch (event) {
     case RecognizerEvent_Started:
-      activity();
+      prv_used();
       s_pan_from = s_target;
       break;
     case RecognizerEvent_Updated:
@@ -648,6 +739,7 @@ static void prv_panned(const Recognizer *recognizer, RecognizerEvent event) {
 
 static void prv_swiped(const Recognizer *recognizer, RecognizerEvent event) {
   if (event == RecognizerEvent_Completed) {
+    prv_used();
     prv_go_back();
   }
 }
@@ -720,6 +812,11 @@ static void prv_unload(Window *window) {
     animation_unschedule(s_moving);
     s_moving = NULL;
   }
+  if (s_picture_timer) {
+    app_timer_cancel(s_picture_timer);
+    s_picture_timer = NULL;
+  }
+  picture_clear();
   layer_destroy(s_frame);
   layer_destroy(s_content);
   layer_destroy(s_view);
@@ -752,6 +849,7 @@ void chat_window_open(int32_t id, const char *name) {
   s_selected = 0;
   s_target = 0;
   s_loaded = false;
+  s_unread = false;
   utf8_copy(s_chat.name, name, sizeof(s_chat.name));
   utf8_copy(s_note, str(S_LOADING), sizeof(s_note));
   prv_push();
@@ -766,6 +864,8 @@ void chat_window_show(const Conversation *c) {
   const bool reading = same && s_chat.count && (!prv_newest() || (c->count && c->messages[c->count - 1].id == s_chat.messages[s_selected].id));
   const int32_t selected = reading ? s_chat.messages[s_selected].id : -1;
   const int16_t offset = reading ? s_target - s_tops[s_selected] : 0;
+  const bool opened = !same || !s_loaded, incoming = c->flags & FLAG_INCOMING;
+  s_unread = (same && s_unread) || incoming || (c->flags & FLAG_UNREAD);
   s_chat = *c;
   s_loaded = true;
   s_selected = c->count ? c->count - 1 : 0;
@@ -787,6 +887,9 @@ void chat_window_show(const Conversation *c) {
     if (s_heights[s_selected] <= VIEW_H) {
       prv_show_selected(false, false);
     }
+  }
+  if (opened && !incoming && !opened_by_message()) {
+    prv_read();  // somebody picked this chat to read it
   }
 }
 

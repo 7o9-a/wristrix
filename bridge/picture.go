@@ -1,0 +1,412 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
+	"sort"
+	"strconv"
+	"sync"
+
+	"golang.org/x/image/draw"
+	_ "golang.org/x/image/webp"
+	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
+
+	"go.mau.fi/gomuks/pkg/hicli/database"
+)
+
+// Pictures for the watch: scaled down to the pixel and dithered to the few colours it has.
+
+// Picture tells the watch that a message has one, and its size so that it can keep the room free.
+type Picture struct {
+	W       int    `json:"w"` // 0 if unknown
+	H       int    `json:"h"`
+	Caption string `json:"caption"` // what else there is to read; the message's text also says "Photo"
+}
+
+type pictureFile struct {
+	url id.ContentURIString
+	key *event.EncryptedFileInfo
+}
+
+func (f pictureFile) there() bool { return f.url != "" || f.key != nil }
+
+// pictureOf returns nil if a message has nothing to look at.
+func pictureOf(evt *database.Event) (p *Picture, full, small pictureFile) {
+	if t := evt.GetType(); t != event.EventMessage && t != event.EventSticker || evt.RedactedBy != "" {
+		return
+	}
+	var c event.MessageEventContent
+	if json.Unmarshal(evt.GetContent(), &c) != nil {
+		return
+	}
+	sticker := evt.GetType() == event.EventSticker
+	if c.MsgType != event.MsgImage && c.MsgType != event.MsgVideo && !sticker {
+		return
+	}
+	p = &Picture{}
+	if i := c.GetInfo(); i != nil {
+		p.W, p.H = i.Width, i.Height
+		small = pictureFile{i.ThumbnailURL, i.ThumbnailFile}
+	}
+	if c.MsgType != event.MsgVideo {
+		full = pictureFile{c.URL, c.File}
+	}
+	if !full.there() && !small.there() {
+		return nil, full, small
+	}
+	if p.W <= 0 || p.H <= 0 || p.W > 1<<16 || p.H > 1<<16 {
+		p.W, p.H = 0, 0
+	}
+	if !sticker && c.FileName != "" && c.FileName != c.Body {
+		c.RemoveReplyFallback()
+		p.Caption = c.Body
+	}
+	return
+}
+
+const (
+	maxPictureBytes  = 20 << 20
+	maxPicturePixels = 24_000_000
+	maxPictureCache  = 200
+)
+
+// pictures remembers what was made lately. Only one is made at a time, as big photos need memory.
+type pictures struct {
+	work sync.Mutex
+	mu   sync.Mutex
+	made map[string]*WatchPicture
+}
+
+// WatchPicture has 16 bytes of palette (not with two colours), then the rows from the top.
+type WatchPicture struct {
+	W    int    `json:"w"`
+	H    int    `json:"h"`
+	Data string `json:"data"` // base64
+}
+
+func (b *Bridge) apiPicture(w http.ResponseWriter, r *http.Request, a *Account) error {
+	_, room, err := b.chatOf(r, a)
+	if err != nil {
+		return err
+	}
+	msg, err := strconv.ParseInt(r.PathValue("msg"), 10, 64)
+	if err != nil {
+		return errNotFound
+	}
+	q := r.URL.Query()
+	width, _ := strconv.Atoi(q.Get("w"))
+	height, _ := strconv.Atoi(q.Get("h"))
+	if width < 8 || height < 8 || width > 260 || height > 260 {
+		return userError("bad_request")
+	}
+	ctx := a.ctx(r.Context())
+	evt, err := a.cli.DB.Event.GetByRowID(ctx, database.EventRowID(msg))
+	if err != nil {
+		return err
+	} else if evt == nil || evt.RoomID != room {
+		return errNotFound
+	}
+	p, full, small := pictureOf(evt)
+	if p == nil {
+		return errNotFound
+	}
+	mono := q.Get("colors") == "2"
+	key := fmt.Sprint(a.User, " ", msg, " ", width, "x", height, " ", mono)
+	b.pictures.mu.Lock()
+	out := b.pictures.made[key]
+	b.pictures.mu.Unlock()
+	if out == nil {
+		b.pictures.work.Lock()
+		defer b.pictures.work.Unlock()
+		img, err := a.fetchPicture(ctx, full, small)
+		if errors.Is(err, context.Canceled) {
+			return err
+		} else if err != nil {
+			a.log.Warn().Err(err).Msg("Cannot show picture")
+			return errNotFound
+		}
+		out = forPebble(img, width, height, mono)
+		b.pictures.mu.Lock()
+		if b.pictures.made == nil || len(b.pictures.made) >= maxPictureCache {
+			b.pictures.made = map[string]*WatchPicture{}
+		}
+		b.pictures.made[key] = out
+		b.pictures.mu.Unlock()
+	}
+	reply(w, out)
+	return nil
+}
+
+// fetchPicture prefers a smaller version, which is plenty for a watch.
+func (a *Account) fetchPicture(ctx context.Context, full, small pictureFile) (img image.Image, err error) {
+	if small.there() {
+		if img, err = a.loadPicture(ctx, small, false); err == nil {
+			return
+		}
+	}
+	if full.key == nil && full.url != "" {
+		if img, err = a.loadPicture(ctx, full, true); err == nil {
+			return
+		}
+	}
+	if full.there() {
+		return a.loadPicture(ctx, full, false)
+	}
+	return
+}
+
+func (a *Account) loadPicture(ctx context.Context, f pictureFile, thumbnail bool) (image.Image, error) {
+	address := f.url
+	if f.key != nil {
+		address = f.key.URL
+	}
+	uri, err := address.Parse()
+	if err != nil {
+		return nil, err
+	}
+	var res *http.Response
+	if thumbnail {
+		res, err = a.cli.Client.DownloadThumbnail(ctx, uri, 480, 480)
+	} else {
+		res, err = a.cli.Client.Download(ctx, uri)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxPictureBytes+1))
+	if err != nil {
+		return nil, err
+	} else if len(data) > maxPictureBytes {
+		return nil, errors.New("too big")
+	}
+	if f.key != nil {
+		if err = f.key.DecryptInPlace(data); err != nil {
+			return nil, err
+		}
+	}
+	return decodePicture(data)
+}
+
+func decodePicture(data []byte) (image.Image, error) {
+	c, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	} else if c.Width <= 0 || c.Height <= 0 || c.Width*c.Height > maxPicturePixels {
+		return nil, errors.New("too many pixels")
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return upright(img, orientation(data)), nil
+}
+
+// orientation finds out how a camera was held, from 1 (upright) to 8. Photos are stored as the sensor saw them.
+func orientation(jpeg []byte) int {
+	if len(jpeg) < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
+		return 1
+	}
+	for at := 2; at+4 <= len(jpeg) && jpeg[at] == 0xff && jpeg[at+1] != 0xda; {
+		size := int(binary.BigEndian.Uint16(jpeg[at+2:]))
+		if size < 2 || at+2+size > len(jpeg) {
+			return 1
+		}
+		if part := jpeg[at+4 : at+2+size]; jpeg[at+1] == 0xe1 && len(part) > 14 && string(part[:6]) == "Exif\x00\x00" {
+			tiff := part[6:]
+			var order binary.ByteOrder = binary.BigEndian
+			if tiff[0] == 'I' {
+				order = binary.LittleEndian
+			}
+			dir := int(order.Uint32(tiff[4:]))
+			if dir < 8 || dir+2 > len(tiff) {
+				return 1
+			}
+			for i, n := dir+2, int(order.Uint16(tiff[dir:])); n > 0 && i+12 <= len(tiff); i, n = i+12, n-1 {
+				if order.Uint16(tiff[i:]) == 0x0112 {
+					if o := int(order.Uint16(tiff[i+8:])); o >= 1 && o <= 8 {
+						return o
+					}
+				}
+			}
+			return 1
+		}
+		at += 2 + size
+	}
+	return 1
+}
+
+type turned struct {
+	image.Image
+	how int
+}
+
+func (t turned) Bounds() image.Rectangle {
+	b := t.Image.Bounds()
+	if t.how >= 5 {
+		return image.Rect(0, 0, b.Dy(), b.Dx())
+	}
+	return image.Rect(0, 0, b.Dx(), b.Dy())
+}
+
+func (t turned) At(x, y int) color.Color {
+	b := t.Image.Bounds()
+	r, d := b.Dx()-1, b.Dy()-1
+	switch t.how {
+	case 2:
+		x = r - x
+	case 3:
+		x, y = r-x, d-y
+	case 4:
+		y = d - y
+	case 5:
+		x, y = y, x
+	case 6:
+		x, y = y, d-x
+	case 7:
+		x, y = r-y, d-x
+	case 8:
+		x, y = r-y, x
+	}
+	return t.Image.At(b.Min.X+x, b.Min.Y+y)
+}
+
+func upright(img image.Image, how int) image.Image {
+	if how == 1 {
+		return img
+	}
+	return turned{img, how}
+}
+
+// forPebble fits a picture into a box and gives it the watch's colours.
+func forPebble(img image.Image, width, height int, mono bool) *WatchPicture {
+	b := img.Bounds()
+	w, h := width, max(b.Dy()*width/b.Dx(), 1)
+	if h > height {
+		w, h = max(b.Dx()*height/b.Dy(), 1), height
+	}
+	small := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(small, small.Rect, image.White, image.Point{}, draw.Src) // behind see-through stickers
+	draw.CatmullRom.Scale(small, small.Rect, img, b, draw.Over, nil)
+	px := stretch(small)
+	out := &WatchPicture{W: w, H: h}
+	if mono {
+		row := (w + 7) / 8
+		data := make([]byte, row*h)
+		for i, c := range dither(px, w, []rgb{{0, 0, 0}, {255, 255, 255}}) {
+			if c == 1 {
+				data[i/w*row+i%w/8] |= 1 << (i % w % 8) // the lowest bit is the leftmost
+			}
+		}
+		out.Data = base64.StdEncoding.EncodeToString(data)
+		return out
+	}
+	palette := bestColours(px, w)
+	row := (w + 1) / 2
+	data := make([]byte, 16+row*h)
+	for i, c := range palette {
+		data[i] = 0xc0 | byte(c[0]/85)<<4 | byte(c[1]/85)<<2 | byte(c[2]/85)
+	}
+	for i, c := range dither(px, w, palette) {
+		data[16+i/w*row+i%w/2] |= byte(c) << (4 * (1 - i%w%2)) // the left one is in the upper half
+	}
+	out.Data = base64.StdEncoding.EncodeToString(data)
+	return out
+}
+
+type rgb [3]float32
+
+// stretch uses the whole range from black to white. The displays have little contrast.
+func stretch(img *image.RGBA) []rgb {
+	n := len(img.Pix) / 4
+	px, light := make([]rgb, n), make([]float64, n)
+	for i := range px {
+		px[i] = rgb{float32(img.Pix[4*i]), float32(img.Pix[4*i+1]), float32(img.Pix[4*i+2])}
+		light[i] = float64(0.3*px[i][0] + 0.59*px[i][1] + 0.11*px[i][2])
+	}
+	sort.Float64s(light)
+	low, high := float32(light[n/50]), float32(light[n-1-n/50])
+	if high-low < 60 { // nearly one colour: leave it alone
+		return px
+	}
+	for i := range px {
+		for c := range px[i] {
+			px[i][c] = min(max((px[i][c]-low)*255/(high-low), 0), 255)
+		}
+	}
+	return px
+}
+
+// bestColours picks the 16 of the watch's 64 colours that a picture needs most. 16 take half the memory.
+func bestColours(px []rgb, w int) []rgb {
+	all := make([]rgb, 64)
+	for i := range all {
+		all[i] = rgb{float32(i >> 4 * 85), float32(i >> 2 & 3 * 85), float32(i & 3 * 85)}
+	}
+	count := make([]int, 64)
+	for _, c := range dither(px, w, all) {
+		count[c]++
+	}
+	count[0], count[63] = len(px)+1, len(px)+1 // always black and white
+	order := make([]int, 64)
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(i, j int) bool { return count[order[i]] > count[order[j]] })
+	out := make([]rgb, 16)
+	for i := range out {
+		out[i] = all[order[i]]
+	}
+	return out
+}
+
+// dither replaces every pixel by the number of the closest colour and spreads the error to its
+// neighbours (Floyd–Steinberg), row by row in alternating directions.
+func dither(px []rgb, w int, palette []rgb) []int {
+	out := make([]int, len(px))
+	here, next := make([]rgb, w+2), make([]rgb, w+2)
+	for y := range len(px) / w {
+		step, x := 1, 0
+		if y%2 == 1 {
+			step, x = -1, w-1
+		}
+		for range w {
+			i := y*w + x
+			var want rgb
+			for c := range want {
+				want[c] = min(max(px[i][c]+here[x+1][c], -40), 295)
+			}
+			best := float32(1e12)
+			for n, p := range palette {
+				r, g, b := want[0]-p[0], want[1]-p[1], want[2]-p[2]
+				if d := 3*r*r + 6*g*g + 2*b*b; d < best {
+					best, out[i] = d, n
+				}
+			}
+			for c := range want {
+				e := want[c] - palette[out[i]][c]
+				here[x+1+step][c] += e * 7 / 16
+				next[x+1-step][c] += e * 3 / 16
+				next[x+1][c] += e * 5 / 16
+				next[x+1+step][c] += e * 1 / 16
+			}
+			x += step
+		}
+		here, next = next, here
+		clear(next)
+	}
+	return out
+}

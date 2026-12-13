@@ -16,7 +16,7 @@ typedef struct {
 
 static Outgoing s_queue[QUEUE_LEN];
 static int s_head, s_len, s_attempts;
-static bool s_sending;
+static bool s_sending, s_reading;
 static AppTimer *s_retry;
 
 // Conversations are received into a copy, so the screen never shows half a transfer.
@@ -60,9 +60,9 @@ static void prv_next(void) {
   }
   dict_write_uint8(iter, MESSAGE_KEY_Type, out->cmd);
   dict_write_int32(iter, MESSAGE_KEY_Id, out->chat);
+  dict_write_int32(iter, MESSAGE_KEY_Op, out->op);
+  dict_write_int32(iter, MESSAGE_KEY_Msg, out->message);
   if (out->text) {
-    dict_write_int32(iter, MESSAGE_KEY_Op, out->op);
-    dict_write_int32(iter, MESSAGE_KEY_Msg, out->message);
     dict_write_cstring(iter, MESSAGE_KEY_Text, out->text);
   }
   if (app_message_outbox_send() == APP_MSG_OK) {
@@ -196,7 +196,11 @@ static void prv_messages(int32_t chat, const char *p, int index, int count) {
     m->flags = (uint8_t)n;
     p = prv_number(p, &m->at);
     p = prv_field(p, m->sender, sizeof(m->sender));
-    p = prv_end_record(prv_field(p, m->text, sizeof(m->text)));
+    p = prv_field(p, m->text, sizeof(m->text));
+    p = prv_number(p, &n);
+    m->pic_w = (uint8_t)n;
+    p = prv_end_record(prv_number(p, &n));
+    m->pic_h = m->pic_w ? (uint8_t)n : 0;
   }
   s_staging.count = index;
   if (index >= count || index == MAX_MESSAGES) {
@@ -251,6 +255,19 @@ static void prv_received(DictionaryIterator *iter, void *context) {
         on_look();
       }
       break;
+    case TYPE_PICTURE: {
+      const Tuple *data = dict_find(iter, MESSAGE_KEY_Data);
+      const int32_t size = prv_int(iter, MESSAGE_KEY_Op);
+      picture_received(id, size >> 16, size & 0xffff, index, count, data ? data->value->data : NULL, data ? data->length : 0);
+      break;
+    }
+    case TYPE_HOLD:
+      stay();
+      break;
+    case TYPE_READ:
+      s_reading = false;
+      on_read();
+      break;
   }
 }
 
@@ -292,4 +309,17 @@ void comm_find(const char *said) {
 
 void comm_react(int32_t chat, int32_t op, int32_t message, const char *emoji) {
   prv_enqueue(CMD_REACT, chat, op, message, emoji);
+}
+
+void comm_read(int32_t chat, int32_t message) {
+  s_reading = true;
+  prv_enqueue(CMD_READ, chat, 0, message, NULL);
+}
+
+bool comm_reading(void) {
+  return s_reading;
+}
+
+void comm_picture(int32_t chat, int32_t message, int w, int h) {
+  prv_enqueue(CMD_PICTURE, chat, w << 16 | h, message, NULL);
 }

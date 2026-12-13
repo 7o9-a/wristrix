@@ -9,6 +9,7 @@ require (
 	github.com/rs/zerolog v1.35.1
 	go.mau.fi/gomuks v0.2611.2-0.20261205134040-58cd3a6c8f5e
 	go.mau.fi/util v0.11.2-0.20261205133311-5cfd6c81412a
+	golang.org/x/image v0.48.0
 	golang.org/x/text v0.44.0
 	maunium.net/go/mautrix v0.33.1-0.20261205133411-249f13e18955
 	rsc.io/qr v0.2.0

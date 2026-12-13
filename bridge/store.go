@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -256,8 +257,12 @@ func (s *Store) devices(user id.UserID) ([]Device, error) {
 	return out, rows.Err()
 }
 
+// openedBy is the name of a web session that a watch opened.
+func openedBy(watch int64) string { return fmt.Sprint("watch ", watch) }
+
 func (s *Store) removeDevice(user id.UserID, device int64) error {
-	_, err := s.db.Exec(`DELETE FROM device WHERE user_id = ? AND id = ?`, user, device)
+	// With a watch go the web sessions opened from its settings
+	_, err := s.db.Exec(`DELETE FROM device WHERE user_id = ? AND (id = ? OR kind = 'web' AND name = ?)`, user, device, openedBy(device))
 	return err
 }
 

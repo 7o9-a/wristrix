@@ -14,6 +14,7 @@ const TEXT = {
 		yes_scanned: 'Yes, it worked', yes_emoji: 'Yes, they match', no_scanned: 'No', no_emoji: 'No, they’re different', cancel: 'Cancel', checked: 'Confirmed. Your chats are on their way.',
 		recovery_key: 'Recovery key', verify_hint: 'You got it when you first set up encryption. Some apps call it security key, and a passphrase works too. Lost it? You can make a new one in your Matrix app’s encryption or security settings. The key itself is not saved here.',
 		watch: 'Your watch', get_watch: 'Open Wristrix on your watch. It shows a 6-digit code.', get_watch_button: 'Install the watch app',
+		in_app: 'Connecting your watch…', in_browser: 'Set this up in the browser',
 		code: 'Code on the watch', connect_watch: 'Connect watch',
 		phone: 'Your phone', android_text: 'The Android app opens new messages on your watch by itself, ready to reply.',
 		android_get: 'Download the Android app', android_connect: 'Connect this phone',
@@ -24,7 +25,7 @@ const TEXT = {
 		test: 'Try it', test_text: 'Sends a pretend message to your watch and phone.', test_button: 'Send a test message', test_sent: 'Sent. Look at your watch.',
 		settings: 'Settings', favourites: 'Show favourite chats above recent ones', popups: 'Open new messages on the watch by themselves (Android)', quick: 'Quick replies, one per line',
 		reactions: 'Reactions, separated by spaces', language: 'Language', save: 'Save', saved: 'Saved.',
-		account: 'Account', logout: 'Sign out of this page', disconnect: 'Disconnect and delete everything',
+		account: 'Account', logout: 'Sign out of this page', disconnect: 'Disconnect and delete everything', disconnect_yes: 'Yes, delete everything',
 		disconnect_sure: 'Disconnect your watch and phone and delete all your chats from this bridge? Your Matrix account is not affected.',
 		trust: 'Whoever runs this server could read the chats it passes on.',
 		connected: 'Connected to your homeserver.', not_connected: 'Not connected to your homeserver at the moment.',
@@ -57,6 +58,7 @@ const TEXT = {
 		yes_scanned: 'Ja, hat geklappt', yes_emoji: 'Ja, sie sind gleich', no_scanned: 'Nein', no_emoji: 'Nein, sie sind anders', cancel: 'Abbrechen', checked: 'Bestätigt. Deine Chats werden geladen.',
 		recovery_key: 'Wiederherstellungsschlüssel', verify_hint: 'Du hast ihn beim Einrichten der Verschlüsselung bekommen. Manche Apps nennen ihn Sicherheitsschlüssel, eine Passphrase geht auch. Verloren? In den Verschlüsselungs- oder Sicherheitseinstellungen deiner Matrix-App kannst du einen neuen erstellen. Der Schlüssel selbst wird hier nicht gespeichert.',
 		watch: 'Deine Uhr', get_watch: 'Öffne Wristrix auf der Uhr. Sie zeigt einen 6-stelligen Code.', get_watch_button: 'Uhren-App installieren',
+		in_app: 'Deine Uhr wird verbunden …', in_browser: 'Im Browser einrichten',
 		code: 'Code auf der Uhr', connect_watch: 'Uhr verbinden',
 		phone: 'Dein Handy', android_text: 'Die Android-App öffnet neue Nachrichten von selbst auf der Uhr, bereit zum Antworten.',
 		android_get: 'Android-App herunterladen', android_connect: 'Dieses Handy verbinden',
@@ -67,7 +69,7 @@ const TEXT = {
 		test: 'Ausprobieren', test_text: 'Schickt eine Testnachricht an Uhr und Handy.', test_button: 'Testnachricht senden', test_sent: 'Gesendet. Schau auf die Uhr.',
 		settings: 'Einstellungen', favourites: 'Favoriten über den letzten Chats zeigen', popups: 'Neue Nachrichten auf der Uhr von selbst öffnen (Android)', quick: 'Schnellantworten, eine pro Zeile',
 		reactions: 'Reaktionen, mit Leerzeichen getrennt', language: 'Sprache', save: 'Speichern', saved: 'Gespeichert.',
-		account: 'Konto', logout: 'Von dieser Seite abmelden', disconnect: 'Trennen und alles löschen',
+		account: 'Konto', logout: 'Von dieser Seite abmelden', disconnect: 'Trennen und alles löschen', disconnect_yes: 'Ja, alles löschen',
 		disconnect_sure: 'Uhr und Handy trennen und alle deine Chats von dieser Bridge löschen? Dein Matrix-Konto bleibt unberührt.',
 		trust: 'Wer diesen Server betreibt, könnte die übermittelten Chats lesen.',
 		connected: 'Mit deinem Homeserver verbunden.', not_connected: 'Gerade nicht mit deinem Homeserver verbunden.',
@@ -101,6 +103,8 @@ const apple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navig
 const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 let lang = localStorage.lang || (navigator.language.startsWith('de') ? 'de' : 'en');
 let me = null;
+// The same page also opens inside the settings of the Pebble app, next to the watch itself
+const pebble = window.Pebble && typeof window.Pebble.sendMessage === 'function' ? window.Pebble : null;
 
 const t = key => TEXT[lang][key];
 function translate() {
@@ -156,6 +160,8 @@ async function refresh() {
 	show('verify', me && !me.verified);
 	show('home', me && me.verified);
 	watchCheck();
+	show('disconnect', true);
+	show('disconnect-sure', false);
 	if (!me) return;
 	// The same form also opens the backup of older messages later on
 	show('older', me.verified && !me.backup);
@@ -168,9 +174,12 @@ async function refresh() {
 	$('sync').textContent = t(me.sync && me.sync.type === 'ok' ? 'connected' : 'not_connected');
 	devices('watches', 'watch');
 	devices('phones', 'android');
-	show('pbw', me.files.includes('wristrix.pbw'));
+	show('pbw', !pebble && me.files.includes('wristrix.pbw'));
+	if (pebble && me.verified) connectWatch();
 	show('android', android);
-	show('apk', me.files.includes('wristrix.apk'));
+	show('apk', !pebble && me.files.includes('wristrix.apk'));
+	show('connect-phone', !pebble);
+	show('in-browser', !!pebble);
 	$('popups').checked = me.settings.popups;
 	$('favourites').checked = me.settings.favourites;
 	$('quick').value = me.settings.quick.join('\n');
@@ -189,6 +198,7 @@ function devices(list, kind) {
 		b.className = 'second';
 		b.onclick = async () => {
 			b.disabled = true;
+			removed = true;
 			try { await call('DELETE', 'devices/' + d.id); } catch (err) { failed(err.code); }
 			await refresh();
 		};
@@ -310,11 +320,52 @@ on('settings-form', 'submit', async () => {
 	notice(t('saved'));
 });
 on('logout', 'click', async () => { await call('POST', 'logout'); await refresh(); });
-on('disconnect', 'click', async () => {
-	if (!confirm(t('disconnect_sure'))) return;
+const sure = on => { show('disconnect', !on); show('disconnect-sure', on); };
+on('disconnect', 'click', async () => sure(true));
+on('disconnect-no', 'click', async () => sure(false));
+on('disconnect-yes', 'click', async () => {
 	await call('POST', 'disconnect');
 	await refresh();
 });
+
+// --- inside the Pebble app ---
+
+const wait = ms => new Promise(done => { setTimeout(done, ms); });
+// Asks the part of Wristrix that runs next to the watch. Without the watch app open there is no answer.
+const ask = message => Promise.race([pebble.sendMessage('pkjs', message), wait(5000)]).then(a => (a && !a.error ? a : {}), () => ({}));
+
+// A connected watch is as good as a sign-in.
+async function signInWithWatch() {
+	if (!(await ask({ type: 'get' })).linked) return;
+	const { code } = await ask({ type: 'session' });
+	if (code) await call('POST', 'login/watch', { code }).catch(() => {});
+}
+
+// Takes the code straight from the watch, so that nobody has to type it.
+let connecting = false, connected = false, removed = false;
+async function connectWatch() {
+	if (connecting || connected || removed) return;
+	connecting = true;
+	show('link-form', false);
+	show('get-watch', false);
+	show('in-app', true);
+	let fresh = false;
+	for (let tries = 0; tries < 8 && !connected; tries++) {
+		const watch = await ask({ type: 'get' });
+		if (watch.linked) connected = true;
+		else if (watch.code) connected = fresh = await call('POST', 'link', { code: watch.code }).then(() => true, () => false);
+		if (!connected) await wait(1000);
+	}
+	show('in-app', false);
+	show('link-form', !connected);
+	show('get-watch', !connected);
+	if (fresh) {
+		await refresh();
+		notice(t('linked'));
+	}
+	connecting = false;
+}
+on('in-browser', 'click', async () => { await pebble.openUrl(location.origin); });
 
 // --- notifications ---
 
@@ -331,6 +382,7 @@ async function pushState() {
 	const isOn = !!sub && me.push.some(p => p.endpoint === sub.endpoint);
 	if (isOn) $('push-more').open = true;
 	$('push-text').textContent = t(needsInstall ? 'push_install' : isOn ? 'push_is_on' : 'push_text');
+	show('push-more', !pebble);
 	show('push-on', !needsInstall && !isOn);
 	show('push-off', isOn);
 }
@@ -358,7 +410,13 @@ if (error) {
 	history.replaceState(null, '', '/');
 	failed(error[1]);
 }
-refresh();
+(async () => {
+	if (pebble) {
+		setInterval(() => ask({ type: 'get' }), 60000); // keeps the watch app open
+		if (!await call('GET', 'me').catch(() => null)) await signInWithWatch();
+	}
+	await refresh();
+})();
 document.addEventListener('visibilitychange', () => {
 	if (!document.hidden && me && !me.verified) watchCheck();
 	// Coming back after connecting the app shows the new device, without touching a half-filled form.

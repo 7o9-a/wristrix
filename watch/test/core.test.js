@@ -7,12 +7,12 @@ const { Core } = require('../src/pkjs/core');
 const tick = () => new Promise(r => setImmediate(r));
 
 function setup(routes, stored) {
-  const data = Object.assign({}, stored);
+  const data = Object.assign({ server: 'https://pebble.test' }, stored);
   const t = { sent: [], requests: [], sockets: [], timers: [], data };
   t.core = new Core({
     storage: { getItem: k => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = v; }, removeItem: k => { delete data[k]; } },
     request(method, url, token, body, cb) {
-      const key = method + ' ' + url.replace('https://bridge.invalid/api/', '');
+      const key = method + ' ' + url.replace('https://pebble.test/api/', '');
       t.requests.push({ key, token, body: body && Object.assign({}, body) });
       const r = key in routes ? routes[key] : routes[key.replace(/[?&]latin=1$/, '')];
       const res = typeof r === 'function' ? r(body) : r;
@@ -20,10 +20,11 @@ function setup(routes, stored) {
     },
     openSocket(url) { const ws = { url, out: [], readyState: 1, send(x) { this.out.push(JSON.parse(x)); }, close() {} }; t.sockets.push(ws); return ws; },
     later(f, ms) { t.timers.push({ f, ms }); return t.timers.length; },
-    device: 'Pebble Time 2', lang: 'en',
+    device: 'Pebble Time 2', lang: 'en', box: { w: 160, h: 150, colors: 16 },
     send(dict, ack) { t.sent.push(dict); setImmediate(ack); }
   });
   t.settle = async () => { for (let i = 0; i < 60; i++) await tick(); };
+  t.page = m => { let answer; t.core.onPageMessage(m, r => { answer = r; }); return answer; };
   t.types = () => t.sent.map(m => m.Type);
   t.runTimers = () => { const all = t.timers.splice(0); all.forEach(x => x.f()); };
   return t;
@@ -58,9 +59,9 @@ test('puts the new message in front and reports it as shown', async () => {
   await t.settle();
   assert.deepEqual(t.types(), [P.Type.STATUS, P.Type.LOOK, P.Type.QUICK, P.Type.REACTIONS, P.Type.CHAT, P.Type.MESSAGES, P.Type.CHATS]);
   assert.equal(t.sent[4].Flags, P.Flag.DM | P.Flag.INCOMING);
-  assert.equal(t.sent[5].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1e');
+  assert.equal(t.sent[5].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1f0\x1f0\x1e');
   const ws = t.sockets[0];
-  assert.equal(ws.url, 'wss://bridge.invalid/api/ws');
+  assert.equal(ws.url, 'wss://pebble.test/api/ws');
   ws.onopen();
   assert.deepEqual(ws.out[0], { token: 'tok', after: -1 });
   t.core.onLive({ type: 'hello', seq: 4 });
@@ -137,11 +138,11 @@ test('finds people, answers one message and passes on the text size', async () =
   t.core.onAppMessage({ Type: P.Cmd.SEND, Id: 7, Op: 4, Msg: 0, Text: 'No' });
   await t.settle();
   assert.deepEqual(t.requests.slice(2).map(r => r.body), [{ text: 'Yes', msg: 12, reply: true, op: 'watch-3' }, { text: 'No', op: 'watch-4' }]);
-  assert.equal(t.core.onPageMessage({ type: 'get' }).size, 1);
-  assert.equal(t.core.onPageMessage({ type: 'size', size: 2 }).size, 2);
+  assert.equal(t.page({ type: 'get' }).size, 1);
+  assert.equal(t.page({ type: 'size', size: 2 }).size, 2);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 2 });
-  assert.equal(t.core.onPageMessage({ type: 'left', left: true }).left, true);
+  assert.equal(t.page({ type: 'left', left: true }).left, true);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 });
 });
@@ -152,4 +153,83 @@ test('marks favourites and leaves out what does not fit on a small watch', () =>
   const many = Object.assign({}, chat, { messages: Array.from({ length: 20 }, (_, i) => ({ id: i, sender: 'B', text: 'x', at: 0 })) });
   assert.equal(P.encodeChat(many, false, 12)[1].Count, 12);
   assert.equal(P.encodeChat(many, false)[1].Count, 20);
+});
+
+test('remembers what was read until the bridge knows', async () => {
+  let online = false;
+  const t = setup({ 'POST chats/7/read': () => (online ? [200, { ok: true }] : [0, {}]), 'GET open': [200, { lang: 'en', chats: [] }] }, { token: 'tok' });
+  t.core.onAppMessage({ Type: P.Cmd.READ, Id: 7, Msg: 3 });
+  await t.settle();
+  assert.deepEqual(t.sent, [{ Type: P.Type.READ }]);
+  assert.deepEqual(JSON.parse(t.data.reads), { 7: 3 });
+  online = true;
+  t.core.open();
+  await t.settle();
+  assert.deepEqual(t.requests.slice(1).map(r => r.key), ['POST chats/7/read', 'GET open?latin=1']);
+  assert.deepEqual(t.requests[1].body, { msg: 3 });
+  assert.deepEqual(JSON.parse(t.data.reads), {});
+});
+
+test('sends only what changed', async () => {
+  const t = setup({ 'GET open': [200, { lang: 'en', focus: chat, chats: [] }], 'GET chats/7': () => [200, chat], 'GET chats': [200, { chats: [] }] }, { token: 'tok' });
+  t.core.open();
+  await t.settle();
+  const before = t.sent.length;
+  t.core.onLive({ type: 'chat', chat: 7 });
+  await t.settle(); t.runTimers(); await t.settle();
+  assert.equal(t.sent.length, before);
+  t.core.onAppMessage({ Type: P.Cmd.CHAT, Id: 7 });  // opened by hand: the watch has nothing of it any more
+  await t.settle();
+  assert.deepEqual(t.types().slice(before), [P.Type.CHAT, P.Type.MESSAGES]);
+});
+
+test('passes on pictures in pieces, after everything else', async () => {
+  const bytes = Buffer.from(Array.from({ length: 2500 }, (_, i) => i % 256));
+  const photo = Object.assign({}, chat, { messages: [{ id: 3, sender: 'Ben', text: 'Photo: Look', at: 0, picture: { w: 1200, h: 900, caption: 'Look' } }] });
+  const t = setup({ 'GET chats/7/picture/3?w=160&h=120&colors=16&latin=1': [200, { w: 160, h: 120, data: bytes.toString('base64') }], 'GET chats/7': [200, photo] }, { token: 'tok' });
+  t.core.onAppMessage({ Type: P.Cmd.CHAT, Id: 7 });
+  await t.settle();
+  assert.equal(t.sent.at(-1).Text, '3\x1f0\x1f0\x1fBen\x1fLook\x1f160\x1f120\x1e');
+  t.sent.length = 0;
+  t.core.onAppMessage({ Type: P.Cmd.PICTURE, Id: 7, Msg: 3, Op: 160 * 65536 + 120 });
+  await t.settle();
+  assert.deepEqual(t.sent.map(m => [m.Index, m.Count, m.Data.length]), [[0, 2500, 1100], [1100, 2500, 1100], [2200, 2500, 300]]);
+  assert.deepEqual(t.sent.flatMap(m => m.Data), [...bytes]);
+  t.sent.length = 0;
+  t.core.onAppMessage({ Type: P.Cmd.PICTURE, Id: 7, Msg: 4, Op: 160 * 65536 + 120 });
+  await t.settle();
+  assert.deepEqual(t.sent, [{ Type: P.Type.PICTURE, Id: 4, Index: 0, Count: 0, Op: 0 }]);
+
+  const order = [], acks = [];
+  const q = new P.MessageQueue((m, ack) => { order.push(m.n); acks.push(ack); });
+  q.push([{ n: 'p1' }, { n: 'p2' }, { n: 'p3' }], 'picture');
+  q.push([{ n: 'a1' }, { n: 'a2' }], 'chat');
+  while (acks.length) acks.shift()();
+  assert.deepEqual(order, ['p1', 'a1', 'a2', 'p2', 'p3']);
+});
+
+test('the settings page gets what it needs to connect the watch', async () => {
+  const t = setup({ 'POST pair': [200, { code: '123456', secret: 's', url: 'x' }], 'POST session': [200, { code: 'once' }] });
+  assert.equal(t.page({ type: 'get' }).code, '');
+  t.core.open();
+  await t.settle();
+  assert.equal(t.page({ type: 'get' }).code, '123456');
+  assert.equal(t.page({ type: 'get' }).linked, false);
+  t.data.token = 'tok';
+  let answer;
+  t.core.onPageMessage({ type: 'session' }, r => { answer = r; });
+  await t.settle();
+  assert.deepEqual(answer, { code: 'once' });
+  assert.equal(t.types().at(-1), P.Type.HOLD);
+});
+
+test('without an address the watch points to the settings', async () => {
+  const t = setup({ 'POST pair': [200, { code: '123456', secret: 's', url: 'x' }] }, { server: '' });
+  t.core.open();
+  await t.settle();
+  assert.deepEqual(t.sent, [{ Type: P.Type.STATUS, Flags: P.Status.SIGNED_OUT, Lang: 0, Text: '' }]);
+  assert.equal(t.page({ type: 'get' }).server, '');
+  assert.equal(t.page({ type: 'server', server: 'pebble.test/' }).server, 'https://pebble.test');
+  await t.settle();
+  assert.equal(t.sent.at(-1).Type, P.Type.PAIR);
 });

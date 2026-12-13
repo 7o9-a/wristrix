@@ -21,12 +21,15 @@ typedef enum {  // phone -> watch
   TYPE_PAIR = 2,       // Text: code FS address
   TYPE_CHATS = 3,      // records: id, flags, time, name, preview
   TYPE_CHAT = 4,       // Id, Flags, Text: name. Messages follow.
-  TYPE_MESSAGES = 5,   // records: id, flags, time, sender, text
+  TYPE_MESSAGES = 5,   // records: id, flags, time, sender, text, picture width, height
   TYPE_QUICK = 6,      // records: text
   TYPE_REACTIONS = 7,  // records: emoji
   TYPE_SENT = 8,       // Op, Flags: 1 = sent
   TYPE_FOUND = 9,      // records: id, name, detail. Flags: 1 = the search failed
   TYPE_LOOK = 10,      // Flags: text size, and LOOK_LEFT
+  TYPE_PICTURE = 11,   // Id: message, Op: size, Index and Count in bytes, Data. Count 0: it can't be shown
+  TYPE_HOLD = 12,      // the settings are open on the phone, which needs the app running
+  TYPE_READ = 13,      // the last CMD_READ has been dealt with
 } Type;
 
 typedef enum {  // watch -> phone
@@ -34,9 +37,10 @@ typedef enum {  // watch -> phone
   CMD_CHAT = 2,   // Id
   CMD_SEND = 3,   // Id, Op, Text
   CMD_REACT = 4,  // Id, Op, Msg, Text: emoji
-  CMD_READ = 5,   // Id
+  CMD_READ = 5,   // Id, Msg: the last one the watch has
   CMD_SHOWN = 6,  // Id
   CMD_FIND = 7,   // Text: what was said
+  CMD_PICTURE = 8,  // Id, Msg, Op: size
 } Command;
 
 typedef enum { STATUS_OK = 0, STATUS_OFFLINE = 1, STATUS_SIGNED_OUT = 2, STATUS_LOADING = 3 } Status;
@@ -54,6 +58,7 @@ typedef struct {
 typedef struct {
   int32_t id;
   uint8_t flags;
+  uint8_t pic_w, pic_h;  // 0 = no picture
   uint32_t at;
   char sender[SENDER_LEN];
   char text[TEXT_LEN];
@@ -95,7 +100,7 @@ void cache_save(void);
 
 typedef enum {
   S_LOADING, S_NO_PHONE, S_OFFLINE, S_SIGNED_OUT, S_PAIR, S_YOU, S_SENDING, S_SENT, S_NOT_SENT, S_NO_CHATS,
-  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_QUICK, S_ANSWER, S_START, S_COUNT
+  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_QUICK, S_ANSWER, S_START, S_PHOTO, S_SETUP, S_COUNT
 } StringId;
 const char *str(StringId id);
 void set_lang(int lang);  // 0 = English, 1 = German
@@ -127,6 +132,9 @@ void comm_deinit(void);
 void comm_command(Command cmd, int32_t chat);
 void comm_send(int32_t chat, int32_t op, int32_t answer_to, const char *text);
 void comm_find(const char *said);
+void comm_read(int32_t chat, int32_t message);
+bool comm_reading(void);  // the phone has not confirmed the last comm_read yet
+void comm_picture(int32_t chat, int32_t message, int w, int h);
 void comm_react(int32_t chat, int32_t op, int32_t message, const char *emoji);
 
 // --- main.c: what happens when something arrives ---
@@ -136,6 +144,7 @@ void on_chats(void);
 void on_look(void);  // another text size
 void on_conversation(const Conversation *c);
 void on_sent(int32_t op, bool ok);
+void on_read(void);
 void on_send_failed(Command cmd);
 bool opened_by_message(void);  // the phone opened the app for a new message
 void leave(void);              // back to where the wearer was
@@ -155,6 +164,14 @@ void chat_window_close(void);
 bool chat_window_on_top(void);
 int32_t chat_window_chat(void);
 void chat_window_look(void);
+void chat_window_picture(void);          // one has arrived, or will not
+bool chat_window_sees(int32_t message);  // its picture is in view
+
+GBitmap *picture_get(int32_t message);  // NULL if it is not here
+void picture_want(int32_t chat, int32_t message, int w, int h);
+void picture_received(int32_t message, int w, int h, int index, int count, const uint8_t *data, int length);
+void picture_unreachable(void);
+void picture_clear(void);
 
 void options_window_push(const Options *options, void (*picked)(const char *text));
 // What can be done with one message: speak an answer, pick a quick reply, or react

@@ -43,12 +43,13 @@ type Chat struct {
 }
 
 type Message struct {
-	ID        int64  `json:"id"`
-	Own       bool   `json:"own"`
-	Sender    string `json:"sender"`
-	Text      string `json:"text"`
-	At        int64  `json:"at"`
-	Reactions string `json:"reactions,omitempty"`
+	ID        int64    `json:"id"`
+	Own       bool     `json:"own"`
+	Sender    string   `json:"sender"`
+	Text      string   `json:"text"`
+	At        int64    `json:"at"`
+	Reactions string   `json:"reactions,omitempty"`
+	Picture   *Picture `json:"picture,omitempty"`
 }
 
 var words = map[string]map[string]string{
@@ -296,24 +297,37 @@ func (a *Account) readable(ctx context.Context, room id.RoomID, evts []*database
 		if _, ok := names[evt.Sender]; !ok {
 			names[evt.Sender] = a.displayName(ctx, room, evt.Sender)
 		}
+		picture, _, _ := pictureOf(evt)
+		if picture != nil {
+			picture.Caption = shorten(picture.Caption, 1000)
+		}
 		var re []string
 		for key := range evt.Reactions {
 			re = append(re, key)
 		}
 		out = append(out, Message{ID: int64(evt.RowID), Own: evt.Sender == a.User, Sender: names[evt.Sender],
-			Text: shorten(text, 1000), At: evt.Timestamp.UnixMilli(), Reactions: strings.Join(re, "")})
+			Text: shorten(text, 1000), At: evt.Timestamp.UnixMilli(), Reactions: strings.Join(re, ""), Picture: picture})
 	}
 	return out
 }
 
-// markRead marks everything in a chat as read.
-func (a *Account) markRead(ctx context.Context, room id.RoomID) error {
+// markRead marks a chat as read, up to the last message the watch had. With 0 that is everything.
+func (a *Account) markRead(ctx context.Context, room id.RoomID, msg int64) error {
 	ctx = a.ctx(ctx)
-	evts, err := a.cli.DB.Timeline.Get(ctx, room, 1, 0)
+	evts, err := a.cli.DB.Timeline.Get(ctx, room, 50, 0)
 	if err != nil || len(evts) == 0 {
 		return err
 	}
-	return a.cli.MarkRead(ctx, room, evts[0].ID, event.ReceiptTypeRead, "")
+	upTo := evts[0].ID
+	for i, e := range evts {
+		if msg == 0 || int64(e.RowID) == msg {
+			break
+		}
+		if i+1 < len(evts) && e.Sender != a.User && describe(e, "en") != "" {
+			upTo = evts[i+1].ID // this one came later, and nobody has seen it yet
+		}
+	}
+	return a.cli.MarkRead(ctx, room, upTo, event.ReceiptTypeRead, "")
 }
 
 // unread counts chats with unread messages, without the ignored ones.

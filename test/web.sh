@@ -17,7 +17,7 @@ docker create --name $net-image --network $net --read-only --tmpfs /tmp --cap-dr
 docker start $net-image >/dev/null
 docker create --name $net-browser --network $net --ipc host -w /t -e "KEY=$key" mcr.microsoft.com/playwright:v1.56.0-noble \
 	sh -c 'npm i --silent --no-save playwright@1.56.0 >/dev/null && node web.js' >/dev/null
-mkdir "$tmp/t" && cp "$here/web.js" "$here/../watch/src/config/settings.html" "$tmp/t/" && docker cp -q "$tmp/t" $net-browser:/
+mkdir "$tmp/t" && cp "$here/web.js" "$here/../watch/src/config/settings.html" "$here"/../watch/src/pkjs/*.js "$tmp/t/" && docker cp -q "$tmp/t" $net-browser:/
 code=0; docker start -a $net-browser || code=$?
 docker cp -q $net-browser:/t/shots/. "$shots" || true
 echo "--- bridge log"; docker logs $net-image 2>&1 | tail -30

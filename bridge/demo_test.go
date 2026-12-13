@@ -5,6 +5,9 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -93,6 +96,20 @@ func TestDemo(t *testing.T) {
 		people[q.Get("who")].say(t, rooms[q.Get("room")], q.Get("text"))
 		fmt.Fprintln(w, "ok")
 	})
+	mux.HandleFunc("/demo/photo", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		width, height := 1200, 900
+		if q.Get("upright") != "" {
+			width, height = height, width
+		}
+		people[q.Get("who")].show(t, rooms[q.Get("room")], landscape(width, height), q.Get("text"))
+		fmt.Fprintln(w, "ok")
+	})
+	// How much Anna's other Matrix app still shows as unread
+	mux.HandleFunc("/demo/unread", func(w http.ResponseWriter, r *http.Request) {
+		room, err := anna.DB.Room.Get(r.Context(), rooms[r.URL.Query().Get("room")])
+		fmt.Fprintln(w, "unread:", room.UnreadMessages, err)
+	})
 	mux.HandleFunc("/demo/link", func(w http.ResponseWriter, r *http.Request) {
 		tb.pairs.mu.Lock()
 		code := ""
@@ -111,7 +128,7 @@ func TestDemo(t *testing.T) {
 		fmt.Fprintln(w, status, msg)
 	})
 	mux.HandleFunc("/demo/claim", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, tb.pairs.newClaim(anna.Account.UserID))
+		fmt.Fprint(w, tb.pairs.newClaim(anna.Account.UserID, 0))
 	})
 	mux.HandleFunc("/demo/settings", func(w http.ResponseWriter, r *http.Request) {
 		s := defaultSettings(r.URL.Query().Get("lang"))
@@ -133,4 +150,29 @@ func TestDemo(t *testing.T) {
 	t.Log("recovery key:", anna.key)
 	t.Log("demo is ready")
 	t.Fatal(http.ListenAndServe(addr, mux))
+}
+
+// landscape is a picture with soft colours, hard edges and small details.
+func landscape(w, h int) image.Image {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			fx, fy := float64(x)/float64(w), float64(y)/float64(h)
+			c := color.RGBA{uint8(90 + 165*fy), uint8(130 + 70*fy), uint8(240 - 130*fy), 255} // evening sky
+			if math.Hypot(float64(x)-0.7*float64(w), float64(y)-0.35*float64(h)) < 0.09*float64(w) {
+				c = color.RGBA{255, 235, 120, 255}
+			}
+			if fy > 0.55+0.12*math.Sin(fx*7) {
+				c = color.RGBA{uint8(60 + 40*fx), uint8(110 + 50*fx), 80, 255}
+			}
+			if fy > 0.75 {
+				c = color.RGBA{30, uint8(80 + 60*math.Abs(math.Sin(fy*90))), uint8(130 + 60*fx), 255} // lake
+			}
+			if math.Abs(fx-0.25) < 0.012 && fy > 0.4 && fy < 0.8 || math.Hypot(fx-0.25, (fy-0.38)*float64(h)/float64(w)) < 0.07 {
+				c = color.RGBA{50, 60, 30, 255} // tree
+			}
+			img.Set(x, y, c)
+		}
+	}
+	return img
 }

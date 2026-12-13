@@ -11,16 +11,24 @@ h1 { font-size: 1.2rem; }
 label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
 input, button, select { width: 100%; box-sizing: border-box; font: inherit; padding: .7rem; border-radius: 10px; border: 1px solid #8a9a96; }
 button { background: #0f6b5c; border-color: #0f6b5c; color: #fff; font-weight: 600; margin-top: .8rem; }
+button.second { background: transparent; color: inherit; }
+details { margin-top: 1.6rem; }
+summary { font-weight: 600; }
+[hidden] { display: none; }
 </style>
 </head>
 <body>
 <h1>Wristrix</h1>
 <p id="state"></p>
+<button id="go" hidden></button>
+<details id="bridge">
+<summary id="label"></summary>
 <form id="form">
-<label for="server" id="label"></label>
-<input id="server" type="url" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://pebble.example.org">
-<button id="save"></button>
+<p id="addressHint"></p>
+<input id="server" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://pebble.example.org" aria-labelledby="label" required>
+<button id="save" class="second"></button>
 </form>
+</details>
 <label for="size" id="sizeLabel"></label>
 <select id="size"><option value="0"></option><option value="1"></option><option value="2"></option></select>
 <label for="left" id="leftLabel"></label>
@@ -28,21 +36,29 @@ button { background: #0f6b5c; border-color: #0f6b5c; color: #fff; font-weight: 6
 <p id="leftHint"></p>
 <script>
 var TEXT = {
-  en: { label: 'Address of your bridge', save: 'Save', size: 'Text size on the watch', sizes: ['Small', 'Medium', 'Large'],
+  en: { label: 'Address of your bridge', addressHint: 'The bridge is the small server that connects your watch to Matrix. Whoever runs it knows its address.',
+    save: 'Save', size: 'Text size on the watch', sizes: ['Small', 'Medium', 'Large'],
     left: 'Buttons of the watch', lefts: ['On the right', 'On the left'], leftHint: 'If you use the left-handed mode of the watch, choose “On the left”. The watch doesn’t tell apps about it.',
-    linked: 'This watch is connected. Everything else is set on the bridge’s web page.',
-    open: 'Open Wristrix on the watch. It shows a code to type in on the bridge’s web page.' },
-  de: { label: 'Adresse deiner Bridge', save: 'Speichern', size: 'Schriftgröße auf der Uhr', sizes: ['Klein', 'Mittel', 'Groß'],
+    waiting: 'One moment…', address: 'First enter the address of your bridge.',
+    signin: 'Sign in with your Matrix account. The watch is then connected by itself.', go: 'Sign in',
+    linked: 'This watch is connected.', more: 'Replies, reactions and account' },
+  de: { label: 'Adresse deiner Bridge', addressHint: 'Die Bridge ist der kleine Server, der deine Uhr mit Matrix verbindet. Wer sie betreibt, kennt die Adresse.',
+    save: 'Speichern', size: 'Schriftgröße auf der Uhr', sizes: ['Klein', 'Mittel', 'Groß'],
     left: 'Knöpfe der Uhr', lefts: ['Rechts', 'Links'], leftHint: 'Wenn deine Uhr auf „Linkshändig“ eingestellt ist, wähle „Links“. Die Uhr verrät es den Apps nicht.',
-    linked: 'Diese Uhr ist verbunden. Alles Weitere stellst du auf der Webseite der Bridge ein.',
-    open: 'Öffne Wristrix auf der Uhr. Sie zeigt einen Code, den du auf der Webseite der Bridge eingibst.' }
+    waiting: 'Einen Moment …', address: 'Gib zuerst die Adresse deiner Bridge ein.',
+    signin: 'Melde dich mit deinem Matrix-Konto an. Die Uhr wird dann von selbst verbunden.', go: 'Anmelden',
+    linked: 'Diese Uhr ist verbunden.', more: 'Antworten, Reaktionen und Konto' }
 };
+var server = '';
 function $(id) { return document.getElementById(id); }
 function show(s) {
   var t = TEXT[s.lang] || TEXT.en;
   $('label').textContent = t.label;
+  $('addressHint').textContent = t.addressHint;
   $('save').textContent = t.save;
-  $('state').textContent = s.linked ? t.linked : t.open;
+  $('state').textContent = s.server === undefined ? t.waiting : !s.server ? t.address : s.linked ? t.linked : t.signin;
+  $('go').textContent = s.linked ? t.more : t.go;
+  $('go').hidden = !s.server;
   $('sizeLabel').textContent = t.size;
   t.sizes.forEach(function (name, i) { $('size').options[i].textContent = name; });
   $('size').value = s.size === undefined ? 1 : s.size;
@@ -50,22 +66,26 @@ function show(s) {
   t.lefts.forEach(function (name, i) { $('left').options[i].textContent = name; });
   $('left').value = s.left ? 1 : 0;
   $('leftHint').textContent = t.leftHint;
-  if (s.server) $('server').value = s.server;
+  if (s.server === '') $('bridge').open = true;
+  if (s.server && s.server !== server) {
+    $('server').value = server = s.server;
+    $('bridge').open = false;
+  }
 }
+function ask(message) { Pebble.sendMessage('pkjs', message).then(function (s) { if (s && !s.error) show(s); }); }
 show({ lang: navigator.language.indexOf('de') === 0 ? 'de' : 'en' });
 Pebble.addEventListener('ready', function (e) {
-  if (e.target === 'pkjs') Pebble.sendMessage('pkjs', { type: 'get' }).then(show);
+  if (e.target === 'pkjs') ask({ type: 'get' });
 });
+// The watch app closes when nobody uses it, and these settings need it.
+setInterval(function () { ask({ type: 'get' }); }, 60000);
+$('go').onclick = function () { location.href = server + '/'; };
 $('form').onsubmit = function (e) {
   e.preventDefault();
-  Pebble.sendMessage('pkjs', { type: 'server', server: $('server').value }).then(show);
+  ask({ type: 'server', server: $('server').value });
 };
-$('size').onchange = function () {
-  Pebble.sendMessage('pkjs', { type: 'size', size: Number($('size').value) }).then(show);
-};
-$('left').onchange = function () {
-  Pebble.sendMessage('pkjs', { type: 'left', left: $('left').value === '1' }).then(show);
-};
+$('size').onchange = function () { ask({ type: 'size', size: Number($('size').value) }); };
+$('left').onchange = function () { ask({ type: 'left', left: $('left').value === '1' }); };
 </script>
 </body>
 </html>
