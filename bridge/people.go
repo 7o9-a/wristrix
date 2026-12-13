@@ -12,6 +12,7 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
+	"maunium.net/go/mautrix/pushrules"
 
 	"go.mau.fi/gomuks/pkg/hicli/database"
 )
@@ -36,6 +37,31 @@ const roomOrderQuery = `
 		) AS message, (SELECT t.event_rowid FROM timeline t WHERE t.room_id = r.room_id ORDER BY t.rowid LIMIT 1) AS oldest
 		FROM room r WHERE COALESCE(r.room_type, '') <> 'm.space'
 	) o LEFT JOIN event e ON e.rowid = COALESCE(o.message, o.oldest)`
+
+// muted says whether somebody muted a chat. Matrix apps do that with a rule for the one room that comes
+// before all others. "Only mentions" is another kind of rule, and such chats are not ignored.
+func (a *Account) muted(room id.RoomID) bool {
+	rules := a.cli.PushRules.Load()
+	if rules == nil {
+		return false
+	}
+	return slices.ContainsFunc(rules.Override, func(r *pushrules.PushRule) bool {
+		if !r.Enabled || r.Actions.Should().Notify || len(r.Conditions) != 1 {
+			return false
+		}
+		c := r.Conditions[0]
+		return c.Kind == pushrules.KindEventMatch && c.Key == "room_id" && c.Pattern != nil && *c.Pattern == string(room)
+	})
+}
+
+// ignored says whether a chat is muted or has low priority. Those are not in the list and don't notify,
+// but can still be found by name.
+func (a *Account) ignored(ctx context.Context, room id.RoomID) bool {
+	var low bool
+	_ = a.cli.DB.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM room_account_data WHERE room_id = $1 AND user_id = $2 AND type = 'm.tag'
+		AND json_type(content, '$.tags."m.lowpriority"') IS NOT NULL)`, room, a.User).Scan(&low)
+	return low || a.muted(room)
+}
 
 type roomOrder struct {
 	Room      id.RoomID

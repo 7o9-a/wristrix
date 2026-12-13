@@ -812,7 +812,7 @@ func (b *Bridge) apiOpen(w http.ResponseWriter, r *http.Request, a *Account) err
 	}
 	for i := len(alerts) - 1; i >= 0 && now()-alerts[i].At < focusLife.Milliseconds(); i-- {
 		room, err := b.store.chatRoom(a.User, alerts[i].Chat)
-		if err != nil {
+		if err != nil || a.ignored(a.ctx(ctx), room) {
 			continue
 		}
 		if meta, err := a.cli.DB.Room.Get(a.ctx(ctx), room); err != nil || meta == nil || meta.UnreadMessages == 0 {

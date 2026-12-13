@@ -275,6 +275,9 @@ func (a *Account) catchUp(ctx context.Context) {
 
 // alert queues a notification for every way this person can be reached.
 func (a *Account) alert(ctx context.Context, evt *database.Event, catchup bool) {
+	if a.ignored(ctx, evt.RoomID) {
+		return
+	}
 	chat, err := a.b.store.chatHandle(a.User, evt.RoomID)
 	if err != nil {
 		a.log.Err(err).Msg("Cannot store chat")

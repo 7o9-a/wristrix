@@ -7,10 +7,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
+	"maunium.net/go/mautrix/pushrules"
 )
 
 // TestPeople: the order of the chat list after a fresh sign-in, favourites, finding people by name,
@@ -114,6 +116,43 @@ func TestPeople(t *testing.T) {
 	s.Favourites = false
 	page.ok("POST", "/web/settings", "", s, nil)
 	want("favourites can stay in between", "Newest,Hidden,Oldest,Buried,Quiet")
+
+	// Muted chats and those with low priority are ignored, "only mentions" is not
+	rule := func(kind pushrules.PushRuleType, room id.RoomID) {
+		t.Helper()
+		req := &mautrix.ReqPutPushRule{Actions: []*pushrules.PushAction{}}
+		if kind == pushrules.OverrideRule {
+			pattern := string(room)
+			req.Conditions = []*pushrules.PushCondition{{Kind: pushrules.KindEventMatch, Key: "room_id", Pattern: &pattern}}
+		}
+		if err := anna.Client.PutPushRule(t.Context(), "global", kind, string(room), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule(pushrules.RoomRule, buried)
+	rule(pushrules.OverrideRule, newest)
+	if err := anna.Client.AddTag(t.Context(), hidden, event.RoomTagLowPriority, 0.5); err != nil {
+		t.Fatal(err)
+	}
+	want("ignored chats are gone", "Oldest,Buried,Quiet")
+	alerts := func() []Alert { return must(tb.store.alertsAfter(anna.Account.UserID, 0, 50)) }
+	before := len(alerts())
+	ben.say(t, newest, "nobody hears this")
+	ben.say(t, hidden, "nor this")
+	ben.say(t, oldest, "but this")
+	until(t, "the message of the other chat arrives", func() bool { return len(alerts()) > before })
+	time.Sleep(keyPatience + time.Second) // the one with low priority is encrypted
+	if got := alerts(); len(got) != before+1 {
+		t.Errorf("%d notifications instead of one", len(got)-before)
+	}
+	if n := a.unread(t.Context()); n != 1 {
+		t.Errorf("%d unread chats instead of one", n)
+	}
+	want("ignored chats stay away", "Oldest,Buried,Quiet")
+	if err := anna.Client.DeletePushRule(t.Context(), "global", pushrules.OverrideRule, string(newest)); err != nil {
+		t.Fatal(err)
+	}
+	want("no longer muted", "Oldest,Newest,Buried,Quiet")
 
 	// Somebody Anna only knows from a group
 	var res struct{ Found []Found }

@@ -195,7 +195,7 @@ func shorten(s string, runes int) string {
 const maxFavourites = 10
 
 // chats lists the most recent chats, newest first. Favourites come before them, unless somebody prefers
-// to have them in between.
+// to have them in between. Muted chats and those with low priority are left out.
 func (a *Account) chats(ctx context.Context, limit int) ([]Chat, error) {
 	ctx = a.ctx(ctx)
 	order, err := a.rooms(ctx)
@@ -206,7 +206,7 @@ func (a *Account) chats(ctx context.Context, limit int) ([]Chat, error) {
 	favourites, recent := []Chat{}, []Chat{}
 	for _, o := range order {
 		first := o.Favourite && s.Favourites && len(favourites) < maxFavourites
-		if !first && len(recent) == limit {
+		if !first && len(recent) == limit || a.ignored(ctx, o.Room) {
 			continue
 		}
 		r, err := a.cli.DB.Room.Get(ctx, o.Room)
@@ -316,8 +316,25 @@ func (a *Account) markRead(ctx context.Context, room id.RoomID) error {
 	return a.cli.MarkRead(ctx, room, evts[0].ID, event.ReceiptTypeRead, "")
 }
 
-// unread counts chats with unread messages.
+// unread counts chats with unread messages, without the ignored ones.
 func (a *Account) unread(ctx context.Context) (n int) {
-	_ = a.cli.DB.QueryRow(a.ctx(ctx), `SELECT COUNT(*) FROM room WHERE unread_notifications > 0`).Scan(&n)
+	ctx = a.ctx(ctx)
+	rows, err := a.cli.DB.Query(ctx, `SELECT room_id FROM room WHERE unread_notifications > 0`)
+	if err != nil {
+		return 0
+	}
+	var rooms []id.RoomID
+	for rows.Next() {
+		var room id.RoomID
+		if rows.Scan(&room) == nil {
+			rooms = append(rooms, room)
+		}
+	}
+	_ = rows.Close()
+	for _, room := range rooms {
+		if !a.ignored(ctx, room) {
+			n++
+		}
+	}
 	return
 }
