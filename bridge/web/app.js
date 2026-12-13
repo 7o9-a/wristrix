@@ -17,8 +17,9 @@ const TEXT = {
 		code: 'Code on the watch', connect_watch: 'Connect watch',
 		phone: 'Your phone', android_text: 'The Android app opens new messages on your watch by itself, ready to reply.',
 		android_get: 'Download the Android app', android_connect: 'Connect this phone',
-		push_install: 'On an iPhone: tap Share, then “Add to Home Screen”. Open the page from there and switch on notifications.',
-		push_text: 'Get new messages as notifications on this phone. Your watch shows them too.', push_is_on: 'Notifications are on for this device.',
+		iphone_text: 'There is nothing to install on an iPhone. New messages reach your watch as notifications of your Matrix app. To answer, open Wristrix on the watch: the new message is in front.',
+		push_more: 'No other Matrix app on this device?', push_install: 'Then Wristrix can notify you: tap Share, “Add to Home Screen”, open the page from there and switch on notifications.',
+		push_text: 'Then Wristrix can notify you here. With another Matrix app you would get every message twice.', push_is_on: 'Wristrix notifies you on this device. If your Matrix app does too, every message comes twice: then switch it off here.',
 		push_on: 'Switch on notifications', push_off: 'Switch off notifications', push_denied: 'Notifications are blocked. Allow them in your phone’s settings.',
 		test: 'Try it', test_text: 'Sends a pretend message to your watch and phone.', test_button: 'Send a test message', test_sent: 'Sent. Look at your watch.',
 		settings: 'Settings', favourites: 'Show favourite chats above recent ones', popups: 'Open new messages on the watch by themselves (Android)', quick: 'Quick replies, one per line',
@@ -59,8 +60,9 @@ const TEXT = {
 		code: 'Code auf der Uhr', connect_watch: 'Uhr verbinden',
 		phone: 'Dein Handy', android_text: 'Die Android-App öffnet neue Nachrichten von selbst auf der Uhr, bereit zum Antworten.',
 		android_get: 'Android-App herunterladen', android_connect: 'Dieses Handy verbinden',
-		push_install: 'Auf dem iPhone: Teilen antippen, dann „Zum Home-Bildschirm“. Öffne die Seite von dort und schalte Mitteilungen ein.',
-		push_text: 'Neue Nachrichten als Mitteilung auf diesem Handy. Die Uhr zeigt sie auch.', push_is_on: 'Mitteilungen sind auf diesem Gerät an.',
+		iphone_text: 'Auf dem iPhone musst du nichts installieren. Neue Nachrichten kommen als Mitteilungen deiner Matrix-App auf die Uhr. Zum Antworten öffnest du dort Wristrix: Die neue Nachricht ist gleich zu sehen.',
+		push_more: 'Keine andere Matrix-App auf diesem Gerät?', push_install: 'Dann kann Wristrix dich benachrichtigen: Tippe auf Teilen, „Zum Home-Bildschirm“, öffne die Seite von dort und schalte Mitteilungen ein.',
+		push_text: 'Dann kann Wristrix dich hier benachrichtigen. Mit einer anderen Matrix-App käme jede Nachricht doppelt.', push_is_on: 'Wristrix benachrichtigt dich auf diesem Gerät. Tut das deine Matrix-App auch, kommt jede Nachricht doppelt: Dann schalte es hier aus.',
 		push_on: 'Mitteilungen einschalten', push_off: 'Mitteilungen ausschalten', push_denied: 'Mitteilungen sind blockiert. Erlaube sie in den Einstellungen des Handys.',
 		test: 'Ausprobieren', test_text: 'Schickt eine Testnachricht an Uhr und Handy.', test_button: 'Testnachricht senden', test_sent: 'Gesendet. Schau auf die Uhr.',
 		settings: 'Einstellungen', favourites: 'Favoriten über den letzten Chats zeigen', popups: 'Neue Nachrichten auf der Uhr von selbst öffnen (Android)', quick: 'Schnellantworten, eine pro Zeile',
@@ -323,9 +325,11 @@ async function pushState() {
 	// On Android the app does this job better, so the page only offers it elsewhere.
 	if (android || (!canPush && !apple)) return show('webpush', false);
 	show('webpush', true);
+	show('iphone', apple);
 	const needsInstall = apple && !installed;
 	const sub = needsInstall ? null : await subscription();
 	const isOn = !!sub && me.push.some(p => p.endpoint === sub.endpoint);
+	if (isOn) $('push-more').open = true;
 	$('push-text').textContent = t(needsInstall ? 'push_install' : isOn ? 'push_is_on' : 'push_text');
 	show('push-on', !needsInstall && !isOn);
 	show('push-off', isOn);

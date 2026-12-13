@@ -7,14 +7,16 @@
 // On a rectangular screen the messages are one long page. On a round one text has to follow the edge, so
 // they are put on pages: as many whole messages as fit, and long ones on several pages.
 
-#define HEAD_FONT (BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
-#define HEAD_H PBL_IF_ROUND_ELSE(44, BIG ? 32 : 24)
-#define FOOT PBL_IF_ROUND_ELSE(32, 0)  // lines further down would be too short for long words
+#define HEAD_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
+#define HEAD_H PBL_IF_ROUND_ELSE(36, BIG ? 32 : 24)
+#define FOOT PBL_IF_ROUND_ELSE(24, 0)  // what Down does, as in the notifications of the system
 #define VIEW_H (PBL_DISPLAY_HEIGHT - HEAD_H - FOOT)
 #define LEFT 7
-#define SIDE (BIG ? 24 : 19)  // what the buttons do, on the right of a rectangular screen
-#define FLOW 22               // between text and the edge of a round screen
-#define GAP (BIG ? 10 : 7)
+#define SIDE (BIG ? 24 : 19)  // what the buttons do, next to them on a rectangular screen
+#define NUB 15                // the same for Select on a round one
+#define FLOW 12               // between text and the edge of a round screen
+#define GAP (BIG ? 13 : 9)
+#define PAD (GAP / 2 - 1)     // the selected message is marked this far around it
 
 static Window *s_window;
 static Layer *s_frame;         // header and what the buttons do
@@ -51,7 +53,12 @@ static bool prv_more_below(void) {
 // --- layout ---
 
 static int16_t prv_head_h(void) {
-  return look()->small_h + 4;
+  return look()->small_h + PBL_IF_COLOR_ELSE(0, 4);  // without colour the line is in a box when selected
+}
+
+// For things on the side of the buttons: x as if that was the right
+static int16_t prv_side(int16_t x) {
+  return look_left() ? PBL_DISPLAY_WIDTH - 1 - x : x;
 }
 
 // Text that follows a round screen. in_page is where it starts below the header when its page is in view.
@@ -67,7 +74,8 @@ static GTextAttributes *prv_flow(int16_t in_page) {
 }
 
 static GRect prv_text_box(int16_t y, int16_t h) {
-  return PBL_IF_ROUND_ELSE(GRect(0, y, PBL_DISPLAY_WIDTH, h), GRect(LEFT, y, PBL_DISPLAY_WIDTH - LEFT - SIDE - 3, h));
+  return PBL_IF_ROUND_ELSE(GRect(0, y, PBL_DISPLAY_WIDTH, h),
+                           GRect(look_left() ? SIDE + 3 : LEFT, y, PBL_DISPLAY_WIDTH - LEFT - SIDE - 3, h));
 }
 
 static int16_t prv_height(int i, int16_t in_page) {
@@ -98,7 +106,7 @@ static void prv_layout(void) {
   static uint8_t s_page[MAX_MESSAGES];
   for (int last = s_chat.count - 1; last >= 0;) {
     int first = last;
-    const int16_t alone = prv_stack(last, last, 4);
+    const int16_t alone = prv_stack(last, last, PAD);
     if (alone > VIEW_H) {
       pages += (alone + VIEW_H - 1) / VIEW_H;
     } else {
@@ -245,28 +253,28 @@ static void prv_draw_frame(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, GRect(0, 0, b.size.w, HEAD_H), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
 #if defined(PBL_ROUND)
-  const int16_t inset = round_inset(15, 40) + 4;
-  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(inset, 9, b.size.w - 2 * inset, 30),
+  const int16_t inset = round_inset(14, HEAD_H) + 4;
+  graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(inset, 8, b.size.w - 2 * inset, 24),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-  const GPoint select = GPoint(b.size.w + 4, b.size.h / 2), down = GPoint(b.size.w - 23, b.size.h - 40);  // where the buttons are
-  const int r = 26, u = 6;
-  const GPoint mic = GPoint(b.size.w - 11, select.y - 1), smile = GPoint(b.size.w - 38, b.size.h - 53);
+  const int r = 24, u = 4;
+  const GPoint select = GPoint(prv_side(b.size.w - NUB + r), b.size.h / 2), mic = GPoint(prv_side(b.size.w - NUB / 2), select.y - 1);
+  const GPoint down = GPoint(b.size.w / 2, b.size.h - 13);
 #else
   graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(LEFT, BIG ? -1 : -2, b.size.w - 2 * LEFT, HEAD_H),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   const int r = SIDE, u = BIG ? 6 : 5;
-  const GPoint select = GPoint(b.size.w + SIDE / 4, HEAD_H + VIEW_H / 2), down = GPoint(select.x, b.size.h - SIDE - 6);
-  const GPoint mic = GPoint(b.size.w - SIDE * 2 / 5, select.y - 1), smile = GPoint(mic.x, down.y);
+  const GPoint select = GPoint(prv_side(b.size.w + SIDE / 4), HEAD_H + VIEW_H / 2), mic = GPoint(prv_side(b.size.w - SIDE * 2 / 5), select.y - 1);
+  const GPoint down = GPoint(mic.x, b.size.h - SIDE - 6);
 #endif
   if (!s_chat.count && !s_loaded) {
     return;
   }
   prv_draw_hint(ctx, select, r);
-  graphics_context_set_stroke_width(ctx, BIG ? 3 : 1);
+  graphics_context_set_stroke_width(ctx, PBL_IF_ROUND_ELSE(1, BIG ? 3 : 1));
   if (!s_chat.count || prv_newest()) {
     prv_icon_mic(ctx, mic, u);
   } else {
-    prv_icon_more(ctx, mic, u);
+    prv_icon_more(ctx, mic, u + PBL_IF_ROUND_ELSE(1, 0));
   }
   if (!s_chat.count) {
     return;
@@ -274,11 +282,18 @@ static void prv_draw_frame(Layer *layer, GContext *ctx) {
   if (prv_more_below() || !prv_newest()) {
     graphics_context_set_stroke_color(ctx, ACCENT);
     graphics_context_set_stroke_width(ctx, BIG ? 3 : 2);
-    prv_icon_arrow(ctx, PBL_IF_ROUND_ELSE(GPoint(b.size.w / 2, b.size.h - 14), smile), u, 1);
+    prv_icon_arrow(ctx, down, PBL_IF_ROUND_ELSE(6, u), 1);
   } else {
-    prv_draw_hint(ctx, down, r);
+#if defined(PBL_ROUND)
+    graphics_context_set_fill_color(ctx, ACCENT);
+    graphics_fill_circle(ctx, down, 10);
+    graphics_context_set_stroke_color(ctx, GColorWhite);
+    graphics_context_set_fill_color(ctx, GColorWhite);
+#else
+    prv_draw_hint(ctx, GPoint(select.x, down.y), r);
+#endif
     graphics_context_set_stroke_width(ctx, 1);
-    prv_icon_smile(ctx, smile, u);
+    prv_icon_smile(ctx, down, PBL_IF_ROUND_ELSE(6, u));
   }
 }
 
@@ -297,23 +312,37 @@ static void prv_draw_message(GContext *ctx, int i) {
     snprintf(line, sizeof(line), "%s  %s", own ? str(S_YOU) : m->sender, own || BIG ? when : "");
   }
   GFont font = fonts_get_system_font(look()->small);
-#if defined(PBL_ROUND)
-  const int16_t on_screen = HEAD_H + y % VIEW_H, inset = round_inset(on_screen, on_screen + head) + 12;
-#else
-  const int16_t inset = LEFT;
+  // The selected message stands on a coloured band, the others are kept apart by a thin line
+  if (selected) {
+#if defined(PBL_COLOR)
+    graphics_context_set_fill_color(ctx, GColorMintGreen);
+    graphics_fill_rect(ctx, GRect(0, y - PAD, PBL_DISPLAY_WIDTH, s_heights[i] + 2 * PAD), 0, GCornerNone);
 #endif
-  GRect box = GRect(inset, y, PBL_IF_ROUND_ELSE(PBL_DISPLAY_WIDTH - 2 * inset, PBL_DISPLAY_WIDTH - LEFT - SIDE - 8), look()->small_h);
+#if !defined(PBL_ROUND)
+    graphics_context_set_fill_color(ctx, ACCENT);
+    graphics_fill_rect(ctx, GRect(look_left() ? PBL_DISPLAY_WIDTH - 3 : 0, y - PAD, 3, s_heights[i] + 2 * PAD), 0, GCornerNone);
+#endif
+  } else if (i + 1 < s_chat.count && i + 1 != s_selected && prv_bottom(i) / VIEW_H == s_tops[i + 1] / VIEW_H) {
+    const int16_t w = PBL_IF_ROUND_ELSE(PBL_DISPLAY_WIDTH / 3, prv_text_box(0, 0).size.w);
+    graphics_context_set_fill_color(ctx, GColorLightGray);
+    graphics_fill_rect(ctx, GRect(PBL_IF_ROUND_ELSE((PBL_DISPLAY_WIDTH - w) / 2, prv_text_box(0, 0).origin.x), prv_bottom(i) + GAP / 2, w, 1), 0, GCornerNone);
+  }
+  GRect box = prv_text_box(y, look()->small_h);
+#if defined(PBL_ROUND)
+  const int16_t on_screen = HEAD_H + y % VIEW_H, inset = round_inset(on_screen + head / 4, on_screen + head) + 5;
+  box = GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, look()->small_h);
+#endif
+  GColor label = color;
+#if !defined(PBL_COLOR)
   if (selected) {
     const GSize size = graphics_text_layout_get_content_size(line, font, box, GTextOverflowModeTrailingEllipsis, align);
-    const int16_t w = size.w + 14;
-    graphics_context_set_fill_color(ctx, color);
-    graphics_fill_rect(ctx, GRect(PBL_IF_ROUND_ELSE((PBL_DISPLAY_WIDTH - w) / 2, 0), y, w, head), head / 2,
-                       PBL_IF_ROUND_ELSE(GCornersAll, GCornersRight));
-#if !defined(PBL_ROUND)
-    graphics_fill_rect(ctx, GRect(0, y, 3, s_heights[i]), 0, GCornerNone);
-#endif
+    graphics_context_set_fill_color(ctx, GColorBlack);
+    graphics_fill_rect(ctx, GRect(look_left() ? box.origin.x - 5 : 0, y, size.w + (look_left() ? 10 : 14), head), head / 2,
+                       look_left() ? GCornersAll : GCornersRight);
+    label = GColorWhite;
   }
-  graphics_context_set_text_color(ctx, selected ? GColorWhite : color);
+#endif
+  graphics_context_set_text_color(ctx, label);
   box.origin.y -= look()->small_h / 10;
   graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
   graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(own && !selected ? GColorDarkGray : GColorBlack, GColorBlack));
@@ -328,14 +357,14 @@ static void prv_draw_message(GContext *ctx, int i) {
 static void prv_draw_content(Layer *layer, GContext *ctx) {
   const int16_t top = -layer_get_frame(layer).origin.y;
   if (!s_chat.count) {
-    const int16_t h = 3 * look()->title_h + 6, inset = PBL_IF_ROUND_ELSE(34, SIDE + 6);
+    const int16_t h = 3 * look()->title_h + 6, inset = PBL_IF_ROUND_ELSE(24, SIDE + 6);
     graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, s_note, fonts_get_system_font(look()->title),
                        GRect(inset, (VIEW_H - h) / 2 - 4, PBL_DISPLAY_WIDTH - 2 * inset, h), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
   }
   for (int i = 0; i < s_chat.count; i++) {
-    if (prv_bottom(i) >= top && s_tops[i] <= top + VIEW_H) {
+    if (prv_bottom(i) + GAP >= top && s_tops[i] - GAP <= top + VIEW_H) {
       prv_draw_message(ctx, i);
     }
   }
@@ -384,18 +413,21 @@ static void prv_up(ClickRecognizerRef ref, void *context) {
   }
 }
 
-static void prv_down(ClickRecognizerRef ref, void *context) {
-  activity();
-  if (!s_chat.count || prv_too_soon()) {
-    return;
-  }
+static void prv_go_down(bool repeating) {
   if (prv_more_below()) {
     prv_scroll_to(s_target + PBL_IF_ROUND_ELSE(VIEW_H, VIEW_H * 2 / 3), true);
   } else if (!prv_newest()) {
     s_selected++;
     prv_show_selected(false, true);
-  } else if (!click_recognizer_is_repeating(ref)) {
+  } else if (!repeating) {
     prv_actions();
+  }
+}
+
+static void prv_down(ClickRecognizerRef ref, void *context) {
+  activity();
+  if (s_chat.count && !prv_too_soon()) {
+    prv_go_down(click_recognizer_is_repeating(ref));
   }
 }
 
@@ -432,17 +464,16 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
     return;
   }
   const GPoint p = tap_recognizer_get_tap_point(recognizer);
-  if (p.x > PBL_DISPLAY_WIDTH - 40 && abs(p.y - (HEAD_H + VIEW_H / 2)) < 30) {
+  const int16_t x = prv_side(p.x);
+  if (x > PBL_DISPLAY_WIDTH - 40 && abs(p.y - (HEAD_H + VIEW_H / 2)) < 30) {
     prv_answer();
     return;
   }
   if (!s_chat.count) {
     return;
   }
-  const bool corner = PBL_IF_ROUND_ELSE(p.x > PBL_DISPLAY_WIDTH - 62 && p.y > PBL_DISPLAY_HEIGHT - 76,
-                                        p.x > PBL_DISPLAY_WIDTH - 40 && p.y > PBL_DISPLAY_HEIGHT - 60);
-  if (corner && prv_newest() && !prv_more_below()) {
-    prv_actions();
+  if (PBL_IF_ROUND_ELSE(p.y > PBL_DISPLAY_HEIGHT - FOOT - 8, x > PBL_DISPLAY_WIDTH - 40 && p.y > PBL_DISPLAY_HEIGHT - 60)) {
+    prv_go_down(false);
     return;
   }
   const int16_t y = p.y - HEAD_H + s_target;

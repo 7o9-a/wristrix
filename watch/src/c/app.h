@@ -26,7 +26,7 @@ typedef enum {  // phone -> watch
   TYPE_REACTIONS = 7,  // records: emoji
   TYPE_SENT = 8,       // Op, Flags: 1 = sent
   TYPE_FOUND = 9,      // records: id, name, detail. Flags: 1 = the search failed
-  TYPE_LOOK = 10,      // Flags: text size
+  TYPE_LOOK = 10,      // Flags: text size, and LOOK_LEFT
 } Type;
 
 typedef enum {  // watch -> phone
@@ -110,7 +110,9 @@ typedef struct {
 } Look;
 const Look *look(void);
 void look_load(void);
-bool look_set(int size);  // returns true if it changed
+#define LOOK_LEFT 4         // added to the size: the watch is worn with the buttons on the left
+bool look_set(int flags);  // returns true if it changed
+bool look_left(void);
 // One or two lines in a menu row. On a round screen each is as wide as the screen is at that height.
 void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const char *sub, GColor dot);
 int16_t look_row_height(bool sub, bool selected);

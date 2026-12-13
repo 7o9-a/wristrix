@@ -15,7 +15,7 @@ import (
 	"maunium.net/go/mautrix/id"
 )
 
-// Push sends Web Push notifications, the way to reach an iPhone.
+// Push sends Web Push notifications, for people without another Matrix app that notifies them.
 type Push struct {
 	b      *Bridge
 	public string
@@ -94,10 +94,22 @@ func (p *Push) list(user id.UserID) (out []pushStatus) {
 }
 
 type pushNote struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
-	Tag   string `json:"tag"`
-	Chat  int64  `json:"chat,omitempty"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Tag      string `json:"tag"`
+	Navigate string `json:"navigate"`
+}
+
+// payload is a Declarative Web Push message: Safari since iOS 18.4 shows it without running our service
+// worker. Otherwise iOS ends a subscription when the worker fails to show something a few times. Other
+// browsers hand it to the worker, see sw.js. https://webkit.org/blog/16535/meet-declarative-web-push/
+func (p *Push) payload(note pushNote) []byte {
+	if note.Title == "" {
+		note.Title = "Matrix" // without a title Safari drops it
+	}
+	note.Navigate = p.b.cfg.BaseURL.JoinPath("/").String()
+	b, _ := json.Marshal(map[string]any{"web_push": 8030, "notification": note})
+	return b
 }
 
 // How long the watch gets to show a message itself before the phone notification goes out.
@@ -108,7 +120,7 @@ func (p *Push) deliver(user id.UserID, in *Incoming) {
 	if (p.b.hub.pluginActive(user) || p.b.hub.isOnline(user, "watch")) && p.b.hub.waitShown(user, in.Seq, watchHeadStart) {
 		return
 	}
-	note := pushNote{Title: in.Sender, Body: shorten(in.Text, 500), Tag: fmt.Sprintf("chat-%d", in.Chat), Chat: in.Chat}
+	note := pushNote{Title: in.Sender, Body: shorten(in.Text, 500), Tag: fmt.Sprintf("chat-%d", in.Chat)}
 	if !in.DM && in.ChatName != in.Sender {
 		note.Title = in.Sender + " · " + in.ChatName
 	}
@@ -125,7 +137,7 @@ func (p *Push) signInAgain(user id.UserID) {
 
 // send returns how many browsers accepted the notification.
 func (p *Push) send(user id.UserID, note pushNote) (sent int) {
-	payload, _ := json.Marshal(note)
+	payload := p.payload(note)
 	for _, s := range p.list(user) {
 		err := p.sendOne(&s.sub, payload)
 		if errors.Is(err, errPushGone) {

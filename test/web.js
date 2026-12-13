@@ -91,7 +91,7 @@ const { mkdirSync } = require('node:fs');
     window.sent = [];
     window.Pebble = {
       addEventListener: (name, f) => setTimeout(() => f({ target: 'pkjs' }), 50),
-      sendMessage: (to, m) => { window.sent.push(m); return Promise.resolve({ server: 'https://pebble.test', linked: true, lang: 'de', size: m.type === 'size' ? m.size : 1 }); }
+      sendMessage: (to, m) => { window.sent.push(m); return Promise.resolve({ server: 'https://pebble.test', linked: true, lang: 'de', size: m.type === 'size' ? m.size : 1, left: !!m.left }); }
     };
   });
   await settings.goto('file:///t/settings.html');
@@ -99,6 +99,8 @@ const { mkdirSync } = require('node:fs');
   assert.equal(await settings.inputValue('#size'), '1');
   await settings.selectOption('#size', { label: 'Groß' });
   assert.deepEqual(await settings.evaluate(() => window.sent.at(-1)), { type: 'size', size: 2 });
+  await settings.selectOption('#left', { label: 'Links' });
+  assert.deepEqual(await settings.evaluate(() => window.sent.at(-1)), { type: 'left', left: true });
   await shot(settings, '8-pebble-app-settings');
   assert.deepEqual(page.problems, []);
 

@@ -250,8 +250,11 @@ Core.prototype.size = function () {
   return size >= 0 && size <= 2 ? size : 1;
 };
 
+// Worn with the buttons on the left. Pebble.getActiveWatchInfo() does not tell.
+Core.prototype.left = function () { return this.storage.getItem('left') === '1'; };
+
 Core.prototype.look = function () {
-  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() }], 'look');
+  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) }], 'look');
 };
 
 Core.prototype.find = function (said) {
@@ -280,8 +283,12 @@ Core.prototype.onPageMessage = function (m) {
     this.storage.setItem('size', String(m.size));
     this.look();
   }
+  if (m && m.type === 'left') {
+    this.storage.setItem('left', m.left ? '1' : '');
+    this.look();
+  }
   var known = this.server() !== 'https://bridge' + '.invalid';
-  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang, size: this.size() };
+  return { server: known ? this.server() : '', linked: !!this.token(), lang: this.lang, size: this.size(), left: this.left() };
 };
 
 module.exports = { Core: Core };

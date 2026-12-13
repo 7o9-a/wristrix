@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net/url"
+	"strings"
 	"testing"
 
 	"maunium.net/go/mautrix/event"
@@ -204,5 +206,16 @@ func TestNameScore(t *testing.T) {
 		if s := nameScore(spoken("Wolfgang"), n); s >= 0.6 {
 			t.Errorf("Wolfgang found %q (%.2f)", n, s)
 		}
+	}
+}
+
+func TestDeclarativePush(t *testing.T) {
+	p := &Push{b: &Bridge{cfg: &Config{BaseURL: must(url.Parse("https://pebble.example.org"))}}}
+	want := `{"notification":{"title":"Ben","body":"Hi","tag":"chat-1","navigate":"https://pebble.example.org/"},"web_push":8030}`
+	if got := string(p.payload(pushNote{Title: "Ben", Body: "Hi", Tag: "chat-1"})); got != want {
+		t.Fatal(got)
+	}
+	if got := string(p.payload(pushNote{Body: "Hi"})); !strings.Contains(got, `"title":"Matrix"`) {
+		t.Fatal("Safari drops a notification without a title:", got)
 	}
 }

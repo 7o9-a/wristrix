@@ -3,7 +3,8 @@
 // Text sizes (a setting on the phone) and everything that makes lists follow a round screen
 
 #define KEY_SIZE 2
-#define EDGE 8  // between text and the edge of a round screen
+#define KEY_LEFT 3
+#define EDGE 6  // between text and the edge of a round screen
 
 // The bigger screens start one step higher
 static const Look s_looks[SIZE_COUNT + 1] = {
@@ -13,6 +14,7 @@ static const Look s_looks[SIZE_COUNT + 1] = {
   {FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_28_BOLD, FONT_KEY_GOTHIC_24_BOLD, 28, 33, 27, FONT_KEY_GOTHIC_28, 32},
 };
 static uint8_t s_size = SIZE_MEDIUM;
+static bool s_left;
 
 const Look *look(void) {
   return &s_looks[s_size + (BIG && s_size == SIZE_LARGE ? 1 : 0)];
@@ -22,15 +24,26 @@ void look_load(void) {
   if (persist_exists(KEY_SIZE)) {
     s_size = persist_read_int(KEY_SIZE) % SIZE_COUNT;
   }
+  s_left = persist_read_bool(KEY_LEFT);
 }
 
-bool look_set(int size) {
-  if (size < 0 || size >= SIZE_COUNT || size == s_size) {
+bool look_set(int flags) {
+  const int size = flags & 3;
+  const bool left = flags & LOOK_LEFT;
+  if (size >= SIZE_COUNT || (size == s_size && left == s_left)) {
     return false;
   }
   s_size = size;
+  s_left = left;
   persist_write_int(KEY_SIZE, size);
+  persist_write_bool(KEY_LEFT, left);
   return true;
+}
+
+// PebbleOS turns the picture around in left-handed mode, but doesn't tell apps: only since 4.48, with
+// action_bar_layer_is_on_left(), which the SDK does not have yet. Until then it is a setting.
+bool look_left(void) {
+  return s_left;
 }
 
 #if defined(PBL_ROUND)

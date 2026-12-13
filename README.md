@@ -8,8 +8,8 @@ homeserver and alongside any Matrix app. One bridge serves everyone you allow.
 
 | | Android | iPhone |
 |---|---|---|
-| New message | The chat opens on the watch by itself | Notification on the watch |
-| Reply by voice, quick reply, reaction | One press in the opened chat | In the notification, see [iPhone](#iphone) |
+| New message | The chat opens on the watch by itself | Notification of your Matrix app |
+| Reply by voice, quick reply, reaction | One press in the opened chat | Open Wristrix, the chat is in front. Or in the notification, see [iPhone](#iphone) |
 
 Watches: Pebble Time 2, Pebble Round 2, Pebble 2 Duo. Languages: English and German.
 
@@ -78,10 +78,11 @@ Dex). Confirming by emoji is tested with Sable and Element Web.
 2. Tap **Install the watch app** and open the file with the Pebble app. The watch shows a code; type it into the page.
 3. Android: install the Android app from the same page, then tap **Connect this phone**. Allow it to run in the
    background.
-   iPhone: add the page to the home screen, open it from there and turn on notifications.
+   iPhone: nothing to install, see [iPhone](#iphone).
 4. Tap **Send a test message**.
 
-Mute your other Matrix app in the Pebble app's notification settings, or every message shows up twice.
+With Android, mute your other Matrix app in the Pebble app's notification settings, or every message shows up twice on the
+watch.
 
 ### On the watch
 
@@ -105,7 +106,8 @@ answer or react to it, drag to scroll, and swipe right to go back.
 Opened by a message, the app closes by itself after 30 seconds. If you are using another watch app, or turned off opening
 on the web page, you get an ordinary notification with replies and reactions.
 
-**Text size:** in the Pebble app, open the settings of Wristrix. Quick replies, reactions, language and whether favourites
+**Text size and left-handed mode:** in the Pebble app, open the settings of Wristrix. The watch does not tell apps that it
+is in left-handed mode, so choose there that the buttons are on the left. Quick replies, reactions, language and whether favourites
 come first are set on the bridge's web page.
 
 **Letters:** the watch only has Latin letters and most emoji. Cyrillic and Greek are spelled with Latin letters, and
@@ -113,12 +115,20 @@ what can't be shown becomes `[…]`. If your watch is set to another language, i
 
 ### iPhone
 
-Apple doesn't let a message open a watch app. Instead, the watch app brings a Pebble plugin that shows a notification
-with voice reply, quick replies and reactions. Plugins only run while something uses them: choose a watchface that can
-show plugin data and let it show **Unread Matrix messages**. iOS may still delay it.
+Apple doesn't let a message open a watch app. What works, from simple to comfortable:
 
-The notifications you turn on from the home screen are the fallback. They can't be answered directly; open the watch app
-and the chat is in front.
+1. **Your Matrix app notifies, Wristrix answers.** Keep the notifications of your usual Matrix app. The Pebble app shows
+   them on the watch by itself. To answer, open Wristrix: the new message is in front, one press and you speak. Put
+   Wristrix on a long press of a button (on the watch: Settings → Quick Launch), then you need no menu.
+2. **Answer inside the notification.** The watch app brings a Pebble plugin that shows its own notification on the watch
+   with voice reply, quick replies and reactions. Plugins only run while something uses them: choose a watchface that can
+   show plugin data and let it show **Unread Matrix messages**. Then mute your Matrix app in the Pebble app's notification
+   settings. That only silences the watch, not the iPhone. iOS may delay or stop the plugin, so try it for a few days
+   before you rely on it.
+
+Wristrix can also send notifications to the iPhone itself, from the bridge's page on the home screen. They are only meant
+for people without another Matrix app, otherwise every message comes twice. If that happens to you, open Wristrix from the
+home screen, tap **Switch off notifications**, and remove the icon if you like.
 
 ## Development
 

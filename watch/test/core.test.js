@@ -141,6 +141,9 @@ test('finds people, answers one message and passes on the text size', async () =
   assert.equal(t.core.onPageMessage({ type: 'size', size: 2 }).size, 2);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 2 });
+  assert.equal(t.core.onPageMessage({ type: 'left', left: true }).left, true);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 });
 });
 
 test('marks favourites and leaves out what does not fit on a small watch', () => {
