@@ -4,7 +4,7 @@
 
 ![Wristrix on the three watches: a chat, a photo, the list of chats, and a chat on a dark background](store/screens.png)
 
-- **Answer in seconds.** Press one button and speak. Or pick a quick reply, or react with an emoji.
+- **Answer in seconds.** Hold one button and speak. Or pick a quick reply, or react with an emoji.
 - **Whole conversations,** encrypted ones too, and photos you can zoom into.
 - **Write to anyone** by saying their name.
 - **Read once.** What you read on the watch is read everywhere.
@@ -17,7 +17,7 @@ you allow.
 | | Android | iPhone |
 |---|---|---|
 | New message | The chat opens on the watch by itself | Notification of your Matrix app |
-| Reply by voice, quick reply, reaction | One press in the opened chat | Open Wristrix, the chat is in front. Or in the notification, see [iPhone](#iphone) |
+| Reply by voice, quick reply, reaction | One button in the opened chat | Open Wristrix, the chat is in front. Or in the notification, see [iPhone](#iphone) |
 
 Languages: English and German.
 
@@ -107,7 +107,8 @@ them by name. Chats that only notify about mentions stay.
 in your groups, and starts a new encrypted chat if you have none with that person yet.
 
 **Photos** and stickers are shown in the colours the watch has, in black and white on the Pebble 2 Duo. Of videos you see
-the preview picture. To look closer, tap a photo, or hold Select and choose **View photo**:
+the preview picture. To look closer, double-tap a photo, or press Select and choose
+**View photo**:
 
 | | Button | Touch |
 |---|---|---|
@@ -119,14 +120,16 @@ The watch feels only one finger, so there is no pinching.
 
 **In a chat** one message is selected, at first the newest:
 
-| Button | On the newest message | On an older one |
-|---|---|---|
-| Select | Speak a reply. Held: reactions and quick replies | Answer or react to this message |
-| Up | Go to older messages | |
-| Down | Back to the list of chats | Go to newer messages |
+| Button | |
+|---|---|
+| Select | Reply menu: speak, quick replies, reactions. Press again to speak |
+| Select, held | Speak right away |
+| Up | Older messages |
+| Down | Newer messages, after the newest back to the list of chats |
 
-A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a touchscreen you can also tap a message to
-answer or react to it, drag to scroll, and swipe right to go back.
+A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a touchscreen you can also double-tap a
+message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
+screen. In the reply menu, too, a double tap chooses.
 
 Messages you have seen on the watch count as read in your other Matrix apps too. If a message opened the app, that happens
 once you press a button or touch the screen, so nothing is marked as read while the watch is on the table.
@@ -148,7 +151,7 @@ what can't be shown becomes `[…]`. If your watch is set to another language, i
 Apple doesn't let a message open a watch app. What works, from simple to comfortable:
 
 1. **Your Matrix app notifies, Wristrix answers.** Keep the notifications of your usual Matrix app. The Pebble app shows
-   them on the watch by itself. To answer, open Wristrix: the new message is in front, one press and you speak. Put
+   them on the watch by itself. To answer, open Wristrix: the new message is in front, hold Select and speak. Put
    Wristrix on a long press of a button (on the watch: Settings → Quick Launch), then you need no menu.
 2. **A shortcut opens Wristrix for every message** (iOS 27). In Apple's Shortcuts app, make an automation
    that starts when a notification from your Matrix app arrives, with the action **Launch Watch App on Watch** of the

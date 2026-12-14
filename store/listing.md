@@ -15,7 +15,7 @@ Everything the listing needs, see [Releasing](../README.md#releasing).
 
 Matrix chats on your wrist, ready to answer.
 
-Press one button and speak: your reply is sent. Or pick a quick reply, or react with an emoji.
+Hold one button and speak: your reply is sent. Or pick a quick reply, or react with an emoji.
 
 • Whole conversations, encrypted ones too
 • Photos, with zoom

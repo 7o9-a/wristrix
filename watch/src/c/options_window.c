@@ -7,6 +7,14 @@ static MenuLayer *s_menu, *s_actions_menu;
 static Options s_options;  // a copy: new ones may arrive while this is open
 static void (*s_picked)(const char *text);
 
+static void prv_appear(Window *window) {
+  touch_watch(true);
+}
+
+static void prv_disappear(Window *window) {
+  touch_watch(false);
+}
+
 static uint16_t prv_rows(MenuLayer *menu, uint16_t section, void *context) {
   return s_options.count;
 }
@@ -22,6 +30,9 @@ static void prv_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *co
 static void prv_select(MenuLayer *menu, MenuIndex *index, void *context) {
   char text[OPTION_LEN];
   activity();
+  if (touch_is_single()) {
+    return;
+  }
   utf8_copy(text, s_options.items[index->row], sizeof(text));
   window_stack_remove(s_window, false);
   s_picked(text);
@@ -51,7 +62,7 @@ void options_window_push(const Options *options, void (*picked)(const char *text
   s_options = *options;
   s_picked = picked;
   s_window = window_create();
-  window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .unload = prv_unload});
+  window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .appear = prv_appear, .disappear = prv_disappear, .unload = prv_unload});
   window_stack_push(s_window, true);
 }
 
@@ -89,6 +100,9 @@ static void prv_quick_picked(const char *text) {
 
 static void prv_action_select(MenuLayer *menu, MenuIndex *index, void *context) {
   activity();
+  if (touch_is_single()) {
+    return;
+  }
   const int row = prv_action(index->row);
   if (row == ROW_QUICK && !g_model.quick.count) {
     return;
@@ -115,10 +129,8 @@ static void prv_actions_load(Window *window) {
     .get_num_rows = prv_action_rows, .get_cell_height = prv_height, .draw_row = prv_action_row, .select_click = prv_action_select,
     .selection_changed = prv_moved});
   look_setup_menu(s_actions_menu, window);
-  // Starts on the photo or the first reaction: speaking has a button of its own
-  if (s_reactions.count && !s_pic_h) {
-    menu_layer_set_selected_index(s_actions_menu, MenuIndex(0, ROW_REACTIONS), PBL_IF_ROUND_ELSE(MenuRowAlignCenter, MenuRowAlignNone), false);
-  }
+  // Starts on speaking. A photo is above that, the reactions below.
+  menu_layer_set_selected_index(s_actions_menu, MenuIndex(0, s_pic_h ? 1 : 0), PBL_IF_ROUND_ELSE(MenuRowAlignCenter, MenuRowAlignNone), false);
 }
 
 static void prv_actions_unload(Window *window) {
@@ -138,6 +150,6 @@ void actions_window_push(int32_t chat, const Message *message, bool newest) {
   s_newest = newest;
   s_reactions = g_model.reactions;
   s_actions = window_create();
-  window_set_window_handlers(s_actions, (WindowHandlers){.load = prv_actions_load, .unload = prv_actions_unload});
+  window_set_window_handlers(s_actions, (WindowHandlers){.load = prv_actions_load, .appear = prv_appear, .disappear = prv_disappear, .unload = prv_actions_unload});
   window_stack_push(s_actions, true);
 }

@@ -395,7 +395,7 @@ static void prv_draw_frame(Layer *layer, GContext *ctx) {
   }
   prv_draw_hint(ctx, select, r);
   graphics_context_set_stroke_width(ctx, PBL_IF_ROUND_ELSE(1, BIG ? 3 : 1));
-  if (!s_chat.count || prv_newest()) {
+  if (!s_chat.count) {
     prv_icon_mic(ctx, mic, u);
   } else {
     prv_icon_more(ctx, mic, u + PBL_IF_ROUND_ELSE(1, 0));
@@ -575,10 +575,11 @@ static void prv_actions(void) {
   actions_window_push(s_chat.id, &s_chat.messages[s_selected], prv_newest());
 }
 
+// The same for every message. Only an empty chat has nothing to choose from.
 static void prv_answer(void) {
-  if (s_chat.count && !prv_newest()) {
+  if (s_chat.count) {
     prv_actions();
-  } else if (s_chat.count || s_loaded) {
+  } else if (s_loaded) {
     reply_dictate(s_chat.id, 0);
   }
 }
@@ -590,11 +591,12 @@ static void prv_select(ClickRecognizerRef ref, void *context) {
   }
 }
 
+// Straight to speaking, without the menu
 static void prv_hold(ClickRecognizerRef ref, void *context) {
   prv_used();
-  if (s_chat.count && !prv_too_soon()) {
+  if ((s_chat.count || s_loaded) && !prv_too_soon()) {
     vibes_short_pulse();
-    prv_actions();
+    reply_dictate(s_chat.id, !s_chat.count || prv_newest() ? 0 : s_chat.messages[s_selected].id);
   }
 }
 
@@ -657,6 +659,10 @@ static void prv_clicks(void *context) {
 #if defined(PBL_TOUCH)
 static int16_t s_pan_from;
 
+// One tap only selects, as it may be meant to light the screen. The second one opens what the first was on,
+// even if that has moved since.
+static enum { TAP_NOTHING, TAP_MESSAGE, TAP_PHOTO, TAP_END } s_tapped;
+
 static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
   if (event != RecognizerEvent_Completed) {
     return;
@@ -665,31 +671,43 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
   if (prv_too_soon()) {
     return;
   }
+  const int first = s_tapped;
+  s_tapped = TAP_NOTHING;
+  if (first != TAP_NOTHING && touch_is_double()) {
+    const Message *m = &s_chat.messages[s_selected];
+    if (first == TAP_END) {
+      prv_go_down(false);
+    } else if (first == TAP_PHOTO && m->pic_h) {
+      photo_window_push(s_chat.id, m->id, m->pic_w, m->pic_h);
+    } else {
+      prv_answer();
+    }
+    return;
+  }
   const GPoint p = tap_recognizer_get_tap_point(recognizer);
   const int16_t x = prv_side(p.x);
   if (x > PBL_DISPLAY_WIDTH - 40 && abs(p.y - (HEAD_H + VIEW_H / 2)) < 30) {
-    prv_answer();
+    s_tapped = TAP_MESSAGE;  // the selected one, like the button there
     return;
   }
   if (!s_chat.count) {
     return;
   }
   if (PBL_IF_ROUND_ELSE(p.y > PBL_DISPLAY_HEIGHT - FOOT - 8, x > PBL_DISPLAY_WIDTH - 40 && p.y > PBL_DISPLAY_HEIGHT - 60)) {
-    prv_go_down(false);
+    if (prv_newest() && !prv_more_below()) {
+      s_tapped = TAP_END;
+    } else {
+      prv_go_down(true);
+    }
     return;
   }
   const int16_t y = p.y - HEAD_H + s_target;
   for (int i = 0; p.y >= HEAD_H && i < s_chat.count; i++) {
     if (y >= s_tops[i] - GAP / 2 && y < prv_bottom(i) + GAP / 2) {
       const Message *m = &s_chat.messages[i];
-      const bool photo = m->pic_h && y >= s_tops[i] + prv_head_h() && y < s_tops[i] + prv_head_h() + prv_picture_h(i);
+      s_tapped = m->pic_h && y >= s_tops[i] + prv_head_h() && y < s_tops[i] + prv_head_h() + prv_picture_h(i) ? TAP_PHOTO : TAP_MESSAGE;
       prv_choose(i, i, false);
       prv_show_selected(false, false);
-      if (photo) {
-        photo_window_push(s_chat.id, m->id, m->pic_w, m->pic_h);
-      } else {
-        prv_actions();
-      }
       return;
     }
   }
@@ -698,7 +716,7 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
 // The finger decides what is in view, so select something there
 static void prv_select_visible(void) {
   if (s_chat.count && s_target == s_max && s_pan_from < s_max) {
-    prv_choose(s_chat.count - 1, s_chat.count - 1, true);  // back at the end, where Select answers at once
+    prv_choose(s_chat.count - 1, s_chat.count - 1, true);  // back at the end, on the newest
     prv_scroll_to(s_max, true);
     return;
   }
@@ -767,6 +785,8 @@ static void prv_listen_to_touch(void *data) {
                           : swipe_recognizer_create(prv_swiped, NULL, SwipeDirection_Right);
     window_attach_recognizer(s_window, s_touch[i]);
   }
+  s_tapped = TAP_NOTHING;
+  touch_watch(true);
 }
 #endif
 
@@ -814,12 +834,18 @@ static void prv_appear(Window *window) {
   on_chat_visible();
 }
 
-static void prv_unload(Window *window) {
+static void prv_disappear(Window *window) {
 #if defined(PBL_TOUCH)
   if (s_touch_timer) {
     app_timer_cancel(s_touch_timer);
     s_touch_timer = NULL;
   }
+  touch_watch(false);
+#endif
+}
+
+static void prv_unload(Window *window) {
+#if defined(PBL_TOUCH)
   memset(s_touch, 0, sizeof(s_touch));  // the window destroys them
 #endif
   if (s_moving) {
@@ -848,7 +874,7 @@ static void prv_unload(Window *window) {
 static void prv_push(void) {
   if (!s_window) {
     s_window = window_create();
-    window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .appear = prv_appear, .unload = prv_unload});
+    window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .appear = prv_appear, .disappear = prv_disappear, .unload = prv_unload});
     window_stack_push(s_window, true);
   } else {
     prv_relayout();

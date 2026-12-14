@@ -95,6 +95,11 @@ extern Model g_model;
 
 // --- util.c ---
 void utf8_copy(char *dst, const char *src, size_t size);
+
+// While a window watches: was the latest touch the second tap on the same spot, or just a first one?
+void touch_watch(bool on);
+bool touch_is_double(void);
+bool touch_is_single(void);  // false for buttons
 void format_time(char *dst, size_t size, uint32_t at);
 void cache_load(void);
 void cache_save(void);

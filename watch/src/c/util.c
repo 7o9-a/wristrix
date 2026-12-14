@@ -126,3 +126,67 @@ void cache_save(void) {
   const CacheHeader h = {.version = CACHE_VERSION, .count = count, .lang = s_lang};
   persist_write_data(KEY_HEADER, &h, sizeof(h));
 }
+
+// --- one tap or two ---
+
+// A tap also lights the screen, so nothing is answered before the second one. Lists open a row by
+// themselves after a tap, so they ask here whether it was one.
+
+#if defined(PBL_TOUCH)
+#define DOUBLE_MS 600
+#define JUST_NOW_MS 250  // a list shows the row it was tapped on for a moment before it opens it
+
+static GPoint s_touched_at;
+static bool s_double;
+static AppTimer *s_second, *s_recent;  // timers, as the clock may be set in between
+
+static void prv_over(void *data) {
+  *(AppTimer **)data = NULL;
+}
+
+static void prv_restart(AppTimer **timer, uint32_t ms) {
+  if (*timer) {
+    app_timer_cancel(*timer);
+  }
+  *timer = ms ? app_timer_register(ms, prv_over, timer) : NULL;
+}
+
+static void prv_touch(const TouchEvent *event, void *context) {
+  const bool near = abs(event->x - s_touched_at.x) < 40 && abs(event->y - s_touched_at.y) < 40;
+  prv_restart(&s_recent, JUST_NOW_MS);
+  if (event->type == TouchEvent_Touchdown) {
+    s_double = near && s_second;
+    s_touched_at = GPoint(event->x, event->y);
+    prv_restart(&s_second, DOUBLE_MS);
+  } else if (!near) {
+    s_double = false;  // dragged
+    prv_restart(&s_second, 0);
+  }
+}
+
+void touch_watch(bool on) {
+  prv_restart(&s_second, 0);
+  prv_restart(&s_recent, 0);
+  s_double = false;
+  if (on) {
+    touch_service_subscribe(prv_touch, NULL);
+  } else {
+    touch_service_unsubscribe();
+  }
+}
+
+bool touch_is_double(void) {
+  return s_double;
+}
+
+bool touch_is_single(void) {
+  return s_recent && !s_double;
+}
+#else
+void touch_watch(bool on) {
+}
+
+bool touch_is_single(void) {
+  return false;
+}
+#endif
