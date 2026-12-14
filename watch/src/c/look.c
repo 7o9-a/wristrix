@@ -1,9 +1,11 @@
 #include "app.h"
 
-// Text sizes (a setting on the phone) and everything that makes lists follow a round screen
+// Text sizes and colours (settings on the phone) and everything that makes lists follow a round screen
 
 #define KEY_SIZE 2
 #define KEY_LEFT 3
+#define KEY_DARK 4
+#define KEY_COLOUR 5
 #define EDGE 6  // between text and the edge of a round screen
 
 // Bold wherever it fits: thin strokes are hard to read on these displays
@@ -20,10 +22,56 @@ static const Look s_looks[SIZE_COUNT] = {
 #endif
 };
 static uint8_t s_size = SIZE_MEDIUM;
-static bool s_left;
+static bool s_left, s_dark;
+static uint8_t s_colour;
+static Colours s_colours;
 
 const Look *look(void) {
   return &s_looks[s_size];
+}
+
+const Colours *colours(void) {
+  return &s_colours;
+}
+
+#if defined(PBL_COLOR)
+// The accent colours of the system (Settings > Themes), after our own green. With each a lighter one that
+// goes with dark, and a darker one that can be read on white.
+// The system keeps the wearer's choice from apps: they get black. Dark mode it tells since 4.48, with
+// dark_mode_service_peek(), which the SDK does not have yet. Until then both are settings.
+static const uint8_t s_accents[][3] = {
+  {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
+  {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8},
+  {GColorChromeYellowARGB8, GColorPastelYellowARGB8, GColorWindsorTanARGB8},
+  {GColorYellowARGB8, GColorPastelYellowARGB8, GColorArmyGreenARGB8},
+  {GColorGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
+  {GColorCyanARGB8, GColorCelesteARGB8, GColorMidnightGreenARGB8},
+  {GColorVividCeruleanARGB8, GColorCelesteARGB8, GColorCobaltBlueARGB8},
+  {GColorBabyBlueEyesARGB8, GColorBabyBlueEyesARGB8, GColorDukeBlueARGB8},
+  {GColorLavenderIndigoARGB8, GColorRichBrilliantLavenderARGB8, GColorIndigoARGB8},
+  {GColorShockingPinkARGB8, GColorRichBrilliantLavenderARGB8, GColorPurpleARGB8},
+  {GColorBrilliantRoseARGB8, GColorMelonARGB8, GColorJazzberryJamARGB8},
+};
+#endif
+
+static void prv_mix(void) {
+#if defined(PBL_COLOR)
+  if (s_colour >= ARRAY_LENGTH(s_accents)) {
+    s_colour = 0;
+  }
+  const GColor accent = (GColor){.argb = s_accents[s_colour][0]}, light = (GColor){.argb = s_accents[s_colour][1]},
+               dark = (GColor){.argb = s_accents[s_colour][2]};
+  s_colours = (Colours){
+    .accent = accent, .on_accent = s_colour ? gcolor_legible_over(accent) : GColorWhite,
+    .back = s_dark ? GColorBlack : GColorWhite, .text = s_dark ? GColorWhite : GColorBlack,
+    .soft = s_dark ? dark : light, .on_soft = s_dark ? GColorWhite : dark,
+    .mark = s_dark || !s_colour ? accent : dark,
+    .name = s_dark ? light : dark, .grey = s_dark ? GColorLightGray : GColorDarkGray, .line = s_dark ? GColorDarkGray : GColorLightGray,
+  };
+#else
+  s_colours = (Colours){.accent = GColorBlack, .on_accent = GColorWhite, .back = GColorWhite, .text = GColorBlack, .soft = GColorWhite,
+                        .on_soft = GColorBlack, .mark = GColorBlack, .name = GColorBlack, .grey = GColorBlack, .line = GColorLightGray};
+#endif
 }
 
 void look_load(void) {
@@ -31,18 +79,27 @@ void look_load(void) {
     s_size = persist_read_int(KEY_SIZE) % SIZE_COUNT;
   }
   s_left = persist_read_bool(KEY_LEFT);
+  s_dark = persist_read_bool(KEY_DARK);
+  s_colour = persist_read_int(KEY_COLOUR);
+  prv_mix();
 }
 
 bool look_set(int flags) {
   const int size = flags & 3;
-  const bool left = flags & LOOK_LEFT;
-  if (size >= SIZE_COUNT || (size == s_size && left == s_left)) {
+  const bool left = flags & LOOK_LEFT, dark = flags & LOOK_DARK;
+  const uint8_t colour = flags / LOOK_COLOUR;
+  if (size >= SIZE_COUNT || (size == s_size && left == s_left && dark == s_dark && colour == s_colour)) {
     return false;
   }
   s_size = size;
   s_left = left;
+  s_dark = dark;
+  s_colour = colour;
   persist_write_int(KEY_SIZE, size);
   persist_write_bool(KEY_LEFT, left);
+  persist_write_bool(KEY_DARK, dark);
+  persist_write_int(KEY_COLOUR, colour);
+  prv_mix();
   return true;
 }
 
@@ -127,15 +184,21 @@ int16_t look_header_height(void) {
 
 void look_draw_header(GContext *ctx, const Layer *cell, const char *text) {
   const int16_t h = layer_get_bounds(cell).size.h;
-  graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(GColorMintGreen, GColorWhite));
+  graphics_context_set_fill_color(ctx, colours()->soft);
   graphics_fill_rect(ctx, layer_get_bounds(cell), 0, GCornerNone);
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGreen, GColorBlack));
+  graphics_context_set_text_color(ctx, colours()->on_soft);
   graphics_draw_text(ctx, text, fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD), prv_line(cell, BIG ? -1 : -2, h),
                      GTextOverflowModeTrailingEllipsis, PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), NULL);
 }
 
+void look_colour_menu(MenuLayer *menu, Window *window) {
+  window_set_background_color(window, colours()->back);
+  menu_layer_set_normal_colors(menu, colours()->back, colours()->text);
+  menu_layer_set_highlight_colors(menu, colours()->accent, colours()->on_accent);
+}
+
 void look_setup_menu(MenuLayer *menu, Window *window) {
-  menu_layer_set_highlight_colors(menu, ACCENT, GColorWhite);
+  look_colour_menu(menu, window);
   menu_layer_set_click_config_onto_window(menu, window);
   layer_add_child(window_get_root_layer(window), menu_layer_get_layer(menu));
 }

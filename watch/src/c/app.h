@@ -13,7 +13,6 @@
 #define MAX_FOUND 8
 #define MAX_OPTIONS 10
 
-#define ACCENT PBL_IF_COLOR_ELSE(GColorJaegerGreen, GColorBlack)
 #define BIG (PBL_DISPLAY_WIDTH >= 200)
 
 typedef enum {  // phone -> watch
@@ -26,10 +25,11 @@ typedef enum {  // phone -> watch
   TYPE_REACTIONS = 7,  // records: emoji
   TYPE_SENT = 8,       // Op, Flags: 1 = sent
   TYPE_FOUND = 9,      // records: id, name, detail. Flags: 1 = the search failed
-  TYPE_LOOK = 10,      // Flags: text size, and LOOK_LEFT
+  TYPE_LOOK = 10,      // Flags: text size, LOOK_LEFT, LOOK_DARK and the colour
   TYPE_PICTURE = 11,   // Id: message, Op: size, Index and Count in bytes, Data. Count 0: it can't be shown
   TYPE_HOLD = 12,      // the settings are open on the phone, which needs the app running
   TYPE_READ = 13,      // the last CMD_READ has been dealt with
+  TYPE_PHOTO = 14,     // Op: the request, Index and Count in bytes, Data. Count 0: it can't be shown
 } Type;
 
 typedef enum {  // watch -> phone
@@ -41,6 +41,7 @@ typedef enum {  // watch -> phone
   CMD_SHOWN = 6,  // Id
   CMD_FIND = 7,   // Text: what was said
   CMD_PICTURE = 8,  // Id, Msg, Op: size
+  CMD_PHOTO = 9,  // Id, Msg, Op: number of the request, Text: size of the whole photo and the part to send. Empty: nothing more
 } Command;
 
 typedef enum { STATUS_OK = 0, STATUS_OFFLINE = 1, STATUS_SIGNED_OUT = 2, STATUS_LOADING = 3 } Status;
@@ -100,12 +101,12 @@ void cache_save(void);
 
 typedef enum {
   S_LOADING, S_NO_PHONE, S_OFFLINE, S_SIGNED_OUT, S_PAIR, S_YOU, S_SENDING, S_SENT, S_NOT_SENT, S_NO_CHATS,
-  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_QUICK, S_ANSWER, S_START, S_PHOTO, S_SETUP, S_COUNT
+  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_QUICK, S_ANSWER, S_START, S_PHOTO, S_VIEW, S_NO_PICTURE, S_SETUP, S_COUNT
 } StringId;
 const char *str(StringId id);
 void set_lang(int lang);  // 0 = English, 1 = German
 
-// --- look.c: text sizes, and fitting things to a round screen ---
+// --- look.c: text sizes, colours, and fitting things to a round screen ---
 typedef enum { SIZE_SMALL, SIZE_MEDIUM, SIZE_LARGE, SIZE_COUNT } TextSize;
 typedef struct {
   const char *text, *active, *title, *small;  // messages, the selected one, names of chats, with their line heights
@@ -116,6 +117,16 @@ typedef struct {
 const Look *look(void);
 void look_load(void);
 #define LOOK_LEFT 4         // added to the size: the watch is worn with the buttons on the left
+#define LOOK_DARK 8
+#define LOOK_COLOUR 16      // times the number of the colour
+typedef struct {
+  GColor accent, on_accent;   // bars, buttons and the selected row
+  GColor back, text;          // messages
+  GColor soft, on_soft;       // headers in lists, and the name on the selected message
+  GColor mark;                // thin lines in the accent colour, on back
+  GColor name, grey, line;    // also on back
+} Colours;
+const Colours *colours(void);
 bool look_set(int flags);  // returns true if it changed
 bool look_left(void);
 // One or two lines in a menu row. On a round screen each is as wide as the screen is at that height.
@@ -124,6 +135,7 @@ int16_t look_row_height(bool sub, bool selected);
 void look_draw_header(GContext *ctx, const Layer *cell, const char *text);
 int16_t look_header_height(void);
 void look_setup_menu(MenuLayer *menu, Window *window);
+void look_colour_menu(MenuLayer *menu, Window *window);
 int16_t round_inset(int16_t top, int16_t bottom);  // how far the edge of the screen reaches in, in screen coordinates
 
 // --- comm.c ---
@@ -135,6 +147,7 @@ void comm_find(const char *said);
 void comm_read(int32_t chat, int32_t message);
 bool comm_reading(void);  // the phone has not confirmed the last comm_read yet
 void comm_picture(int32_t chat, int32_t message, int w, int h);
+void comm_photo(int32_t chat, int32_t message, int32_t request, const char *what);
 void comm_react(int32_t chat, int32_t op, int32_t message, const char *emoji);
 
 // --- main.c: what happens when something arrives ---
@@ -156,6 +169,7 @@ bool message_waiting(void);    // another message came in meanwhile
 // --- windows ---
 void list_window_push(void);
 void list_window_reload(void);
+void list_window_look(void);
 
 void chat_window_open(int32_t id, const char *name);  // shows a loading line until messages arrive
 void chat_window_show(const Conversation *c);
@@ -172,10 +186,15 @@ void picture_want(int32_t chat, int32_t message, int w, int h);
 void picture_received(int32_t message, int w, int h, int index, int count, const uint8_t *data, int length);
 void picture_unreachable(void);
 void picture_clear(void);
+void picture_keep(int32_t message);  // and forget the others
+
+void photo_window_push(int32_t chat, int32_t message, int w, int h);  // the size is only for the shape
+void photo_received(int32_t request, int index, int count, const uint8_t *data, int length);
+bool photo_window_open(void);
 
 void options_window_push(const Options *options, void (*picked)(const char *text));
-// What can be done with one message: speak an answer, pick a quick reply, or react
-void actions_window_push(int32_t chat, int32_t message, bool newest);
+// What can be done with one message: look at its photo, speak an answer, pick a quick reply, or react
+void actions_window_push(int32_t chat, const Message *message, bool newest);
 
 void find_start(void);  // ask for a name
 void find_results(const Found *found, int count, bool failed);
@@ -185,6 +204,7 @@ void find_deinit(void);
 
 void notice_show(const char *title, const char *text, bool big_title);
 void notice_hide(void);
+void notice_look(void);
 bool notice_on_top(void);
 
 // answer_to is the message this is an answer to, 0 for none

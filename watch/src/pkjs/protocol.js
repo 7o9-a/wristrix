@@ -1,8 +1,8 @@
 // Message layout shared with src/c/app.h
 
 var Type = { STATUS: 1, PAIR: 2, CHATS: 3, CHAT: 4, MESSAGES: 5, QUICK: 6, REACTIONS: 7, SENT: 8, FOUND: 9, LOOK: 10,
-  PICTURE: 11, HOLD: 12, READ: 13 };
-var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6, FIND: 7, PICTURE: 8 };
+  PICTURE: 11, HOLD: 12, READ: 13, PHOTO: 14 };
+var Cmd = { HELLO: 1, CHAT: 2, SEND: 3, REACT: 4, READ: 5, SHOWN: 6, FIND: 7, PICTURE: 8, PHOTO: 9 };
 var Status = { OK: 0, OFFLINE: 1, SIGNED_OUT: 2, LOADING: 3 };
 var Flag = { DM: 1, OWN: 2, INCOMING: 4, UNREAD: 8, FAVOURITE: 16 };
 
@@ -127,6 +127,16 @@ function encodePicture(id, w, h, bytes) {
   return messages;
 }
 
+// The part of a photo that the watch asked for with this number
+function encodePhoto(request, bytes) {
+  return encodePicture(0, 0, 0, bytes).map(function (m) {
+    m.Type = Type.PHOTO;
+    m.Op = request;
+    delete m.Id;
+    return m;
+  });
+}
+
 function fromBase64(str) {
   var letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   var out = [], bits = 0, n = 0;
@@ -190,6 +200,6 @@ MessageQueue.prototype.next = function () {
 module.exports = {
   Type: Type, Cmd: Cmd, Status: Status, Flag: Flag, CHUNK_BYTES: CHUNK_BYTES, OPTION_LEN: OPTION_LEN,
   clean: clean, utf8Length: utf8Length, truncateUtf8: truncateUtf8, encodeChunks: encodeChunks,
-  pictureSize: pictureSize, encodePicture: encodePicture, fromBase64: fromBase64,
+  pictureSize: pictureSize, encodePicture: encodePicture, encodePhoto: encodePhoto, fromBase64: fromBase64,
   encodeChats: encodeChats, encodeChat: encodeChat, encodeFound: encodeFound, encodeOptions: encodeOptions, MessageQueue: MessageQueue
 };

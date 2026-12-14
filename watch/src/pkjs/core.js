@@ -4,6 +4,7 @@ var P = require('./protocol');
 
 // The bridge puts its own address here when somebody downloads the app from it.
 var BUILT_IN_SERVER = 'https://bridge.invalid';
+var COLOURS = 11;
 
 function Core(deps) {
   this.storage = deps.storage;
@@ -280,6 +281,21 @@ Core.prototype.picture = function (chat, msg, size) {
   });
 };
 
+// The watch shows one photo as big as its screen. what: "W H x y w h", the size of the whole photo and the
+// part in view. Empty when the wearer is done with it.
+Core.prototype.photo = function (chat, msg, request, what) {
+  var self = this, n = String(what || '').split(' ').map(Number);
+  self.photoRequest = request;
+  self.queue.push([], 'picture');  // whatever is left of the previous one is of no use
+  if (n.length !== 6) return;
+  self.api('GET', 'chats/' + chat + '/picture/' + msg + '?w=' + n[0] + '&h=' + n[1] + '&x=' + n[2] + '&y=' + n[3] + '&cw=' + n[4] + '&ch=' + n[5] +
+    '&colors=' + self.box.colors, null, function (code, res) {
+    if (self.photoRequest !== request) return;  // the wearer moved on
+    var there = code === 200 && res.w === n[4] && res.h === n[5];  // bridges before 0.5.0 only know whole pictures
+    self.queue.push(P.encodePhoto(request, there ? P.fromBase64(res.data) : []), 'picture');
+  });
+};
+
 // --- requests from the watch ---
 
 Core.prototype.onAppMessage = function (m) {
@@ -307,6 +323,9 @@ Core.prototype.onAppMessage = function (m) {
     case P.Cmd.PICTURE:
       this.picture(m.Id, m.Msg, m.Op);
       break;
+    case P.Cmd.PHOTO:
+      this.photo(m.Id, m.Msg, m.Op, m.Text);
+      break;
     case P.Cmd.FIND:
       this.find(m.Text);
       break;
@@ -325,8 +344,16 @@ Core.prototype.size = function () {
 // Worn with the buttons on the left. Pebble.getActiveWatchInfo() does not tell.
 Core.prototype.left = function () { return this.storage.getItem('left') === '1'; };
 
+// The number of an accent colour, see look.c, and a dark background. The watch does not tell its own either.
+Core.prototype.colour = function () {
+  var colour = parseInt(this.storage.getItem('colour'), 10);
+  return colour >= 0 && colour < COLOURS ? colour : 0;
+};
+
+Core.prototype.dark = function () { return this.storage.getItem('dark') === '1'; };
+
 Core.prototype.look = function () {
-  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) }], 'look');
+  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) + (this.dark() ? 8 : 0) + 16 * this.colour() }], 'look');
 };
 
 Core.prototype.find = function (said) {
@@ -367,8 +394,17 @@ Core.prototype.onPageMessage = function (m, respond) {
     this.storage.setItem('left', m.left ? '1' : '');
     this.look();
   }
+  if (m && m.type === 'colour') {
+    this.storage.setItem('colour', String(m.colour));
+    this.look();
+  }
+  if (m && m.type === 'dark') {
+    this.storage.setItem('dark', m.dark ? '1' : '');
+    this.look();
+  }
   respond({ server: this.hasServer() ? this.server() : '', linked: !!this.token(), code: this.pairing && this.pairing.code || '',
-    lang: this.lang, size: this.size(), left: this.left() });
+    lang: this.lang, size: this.size(), left: this.left(),
+    colours: this.box && this.box.colors > 2, colour: this.colour(), dark: this.dark() });
 };
 
 module.exports = { Core: Core };

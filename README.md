@@ -1,20 +1,29 @@
 # Wristrix
 
-Matrix messages on a Pebble smartwatch, ready to answer. A message arrives, the chat opens on your wrist, you press one
-button and speak. Encrypted chats work too.
+**Matrix chats on your wrist, ready to answer.** For Pebble Time 2, Pebble Round 2 and Pebble 2 Duo.
 
-It consists of a small server of your own (the *bridge*), a watch app, and an Android app. It works with any Matrix
-homeserver and alongside any Matrix app. One bridge serves everyone you allow.
+![Wristrix on the three watches: a chat, a photo, the list of chats, and a chat on a dark background](store/screens.png)
+
+- **Answer in seconds.** Press one button and speak. Or pick a quick reply, or react with an emoji.
+- **Whole conversations,** encrypted ones too, and photos you can zoom into.
+- **Write to anyone** by saying their name.
+- **Read once.** What you read on the watch is read everywhere.
+- **Looks like your watch.** Its accent colours, light or dark, for round and square displays.
+- **Yours.** Any Matrix homeserver, next to any Matrix app. No central server, no tracking, open source.
+
+Wristrix consists of a small server of your own (the *bridge*), a watch app, and an Android app. One bridge serves everyone
+you allow.
 
 | | Android | iPhone |
 |---|---|---|
 | New message | The chat opens on the watch by itself | Notification of your Matrix app |
 | Reply by voice, quick reply, reaction | One press in the opened chat | Open Wristrix, the chat is in front. Or in the notification, see [iPhone](#iphone) |
 
-Watches: Pebble Time 2, Pebble Round 2, Pebble 2 Duo. Languages: English and German.
+Languages: English and German.
 
 **Whoever runs the bridge can read the chats of the people who use it.** It has to decrypt messages to show them on a
 watch, and it stores them. The homeserver still only sees encrypted chats. Only run it for people who trust you with that.
+More in [Privacy](PRIVACY.md).
 
 ## Run a bridge
 
@@ -98,7 +107,15 @@ them by name. Chats that only notify about mentions stay.
 in your groups, and starts a new encrypted chat if you have none with that person yet.
 
 **Photos** and stickers are shown in the colours the watch has, in black and white on the Pebble 2 Duo. Of videos you see
-the preview picture.
+the preview picture. To look closer, tap a photo, or hold Select and choose **View photo**:
+
+| | Button | Touch |
+|---|---|---|
+| Bigger, after three steps small again | Select | Tap the spot you want to see |
+| Look around | Up and Down go through the photo column by column | Drag |
+| Back to the chat | Back | Swipe right when the photo is small |
+
+The watch feels only one finger, so there is no pinching.
 
 **In a chat** one message is selected, at first the newest:
 
@@ -118,8 +135,9 @@ To save the battery, the app closes by itself: 30 seconds after a message opened
 press. If you are using another watch app, or turned off opening
 on the web page, you get an ordinary notification with replies and reactions.
 
-**Text size and left-handed mode:** in the Pebble app, open the settings of Wristrix. The watch does not tell apps that it
-is in left-handed mode, so choose there that the buttons are on the left. Quick replies, reactions, language and whether favourites
+**Colours, text size and left-handed mode:** in the Pebble app, open the settings of Wristrix. The watch doesn't tell apps
+which accent colour it uses or that it is in left-handed mode, so choose there what is set on the watch. You can pick
+all its accent colours, and a light or dark background. Quick replies, reactions, language and whether favourites
 come first are there too, under **Replies, reactions and account**.
 
 **Letters:** the watch only has Latin letters and most emoji. Cyrillic and Greek are spelled with Latin letters, and
@@ -164,6 +182,7 @@ test/run.sh all                 # real homeservers in Docker
 test/web.sh screenshots/        # the web page in a browser, with the built image
 test/run.sh demo                # a pretend world for the emulators:
 test/emulator.sh start emery    # watch; touch, speech and screenshots: see the script
+test/store.sh                   # all pictures in store/, then: uv run tools/icons.py
 test/android.sh                 # phone, very slow without /dev/kvm
 ```
 
@@ -179,5 +198,16 @@ before they can install yours.
 GitHub tests and builds every change. To publish, raise `version` in `watch/package.json`, commit, and push a tag with the
 same number: `git tag v0.3.0 && git push origin v0.3.0`. The signing key has to be in the secrets `ANDROID_KEYSTORE`
 (`base64 -w0 android/signing/release.p12`) and `ANDROID_KEYSTORE_PASSWORD` of the environment `release`.
+
+**The Pebble appstore** gets the same `wristrix.pbw` as the GitHub release. Don't upload one that you got from a bridge: it
+has the address of that bridge in it.
+
+- The first time: sign in at [developer.repebble.com/dashboard](https://developer.repebble.com/dashboard), choose **New** and
+  upload the file. Texts and pictures are in [store/](store/listing.md). There is no review: once submitted, it is public,
+  unless you set it to **Unlisted**.
+- After that, for each release: upload the file there, or run this in `watch/` after `pebble login`:
+  `pebble publish --non-interactive --is-published --pbw ../wristrix.pbw --release-notes "…"`
+
+Update the bridge before the watch app goes to the store: a new watch app may need something that older bridges don't have.
 
 Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is.

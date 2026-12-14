@@ -261,6 +261,11 @@ static void prv_received(DictionaryIterator *iter, void *context) {
       picture_received(id, size >> 16, size & 0xffff, index, count, data ? data->value->data : NULL, data ? data->length : 0);
       break;
     }
+    case TYPE_PHOTO: {
+      const Tuple *data = dict_find(iter, MESSAGE_KEY_Data);
+      photo_received(prv_int(iter, MESSAGE_KEY_Op), index, count, data ? data->value->data : NULL, data ? data->length : 0);
+      break;
+    }
     case TYPE_HOLD:
       stay();
       break;
@@ -318,6 +323,10 @@ void comm_read(int32_t chat, int32_t message) {
 
 bool comm_reading(void) {
   return s_reading;
+}
+
+void comm_photo(int32_t chat, int32_t message, int32_t request, const char *what) {
+  prv_enqueue(CMD_PHOTO, chat, request, message, what);
 }
 
 void comm_picture(int32_t chat, int32_t message, int w, int h) {

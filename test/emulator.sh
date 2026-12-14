@@ -15,7 +15,7 @@ start)
 	docker exec $box pebble install --emulator "$2" --vnc /app.pbw
 	;;
 shot)
-	docker exec $box pebble screenshot --emulator "$(platform)" --vnc --scale 2 --no-open /shot.png >/dev/null 2>&1
+	docker exec $box pebble screenshot --emulator "$(platform)" --vnc --scale "${SCALE:-2}" --no-open /shot.png >/dev/null 2>&1
 	docker cp -q $box:/shot.png "$2"
 	;;
 touch) shift; docker cp -q touch.py $box:/touch.py; docker exec $box python3 /touch.py "$@" ;;

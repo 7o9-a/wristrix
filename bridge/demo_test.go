@@ -29,7 +29,7 @@ func TestDemo(t *testing.T) {
 	tokens := strings.Split(os.Getenv("TEST_REGISTRATION_TOKENS"), ",")
 	register(t, hs, "admin", tokens...)
 	people := map[string]*phone{}
-	for login, name := range map[string]string{"anna": "Anna", "ben": "Ben", "clara": "Clara Schäfer", "oma": "Oma Gerda", "jonas": "Jonas Weber"} {
+	for login, name := range map[string]string{"anna": "Anna", "ben": "Ben", "clara": "Clara Schäfer", "oma": "Grandma", "jonas": "Jonas Weber"} {
 		p := newPhone(t, hs, register(t, hs, login, tokens...))
 		if err := p.Client.SetDisplayName(t.Context(), name); err != nil {
 			t.Fatal(err)
@@ -62,15 +62,15 @@ func TestDemo(t *testing.T) {
 	for _, who := range []string{"ben", "clara", "oma"} {
 		create(who, &mautrix.ReqCreateRoom{IsDirect: true}, people[who], anna)
 	}
-	create("family", &mautrix.ReqCreateRoom{Name: "Familie 🏡"}, people["clara"], anna, people["ben"], people["oma"], people["jonas"])
+	create("family", &mautrix.ReqCreateRoom{Name: "Family 🏡"}, people["clara"], anna, people["ben"], people["oma"], people["jonas"])
 	if err := anna.Client.SetAccountData(t.Context(), "m.direct", direct); err != nil {
 		t.Fatal(err)
 	}
-	people["oma"].say(t, rooms["oma"], "Danke für die Fotos, so schön! 😊")
+	people["oma"].say(t, rooms["oma"], "Thank you for the photos, so lovely! 😊")
 	people["clara"].say(t, rooms["clara"], "Did the parcel arrive?")
 	until(t, "Anna can read Clara", func() bool { return anna.count(rooms["clara"], "Did the parcel arrive?") == 1 })
 	anna.say(t, rooms["clara"], "Yes, it is at the neighbour’s.")
-	people["ben"].say(t, rooms["family"], "Wer bringt am Sonntag Kuchen mit?")
+	people["ben"].say(t, rooms["family"], "Who brings a cake on Sunday?")
 	// Enough to scroll through, with characters the watch lacks
 	for _, line := range [][2]string{{"ben", "Good morning! ☀️"}, {"anna", "Morning 🙂"},
 		{"ben", "Do you want to go to the lake on Saturday? The forecast says 24\u202f°C and hardly any wind, so we could take the boat. Clara would like to come along too, and she asked whether there is room for her two dogs. I told her that depends on you, since it is your boat after all. We could leave at nine, have breakfast on the way, and be back before dinner. If you would rather sleep in, Sunday works as well."},
@@ -152,26 +152,63 @@ func TestDemo(t *testing.T) {
 	t.Fatal(http.ListenAndServe(addr, mux))
 }
 
-// landscape is a picture with soft colours, hard edges and small details.
+// landscape is a picture with soft colours, hard edges and small details: a lake in the mountains at sunset.
 func landscape(w, h int) image.Image {
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	mix := func(a, b [3]float64, t float64) (c [3]float64) {
+		t = min(max(t, 0), 1)
+		for i := range c {
+			c[i] = a[i] + (b[i]-a[i])*t
+		}
+		return
+	}
+	ridge := func(x, height, rough, seed float64) float64 {
+		y := 0.0
+		for n, size := 1.0, 0.5; n < 40; n, size = n*2, size*0.55 {
+			y += size * (1 - math.Abs(math.Sin(x*n*3+seed*n)))
+		}
+		return height - rough*y
+	}
+	const shore = 0.68
+	// What is there above the water
+	scene := func(x, y float64) [3]float64 {
+		wide := (x - 0.64) * float64(w) / float64(h)
+		c := mix([3]float64{60, 70, 170}, [3]float64{255, 150, 90}, y/0.5)
+		sun := math.Hypot(wide, y-0.36)
+		c = mix([3]float64{255, 225, 150}, c, sun/0.4)
+		if sun < 0.075 {
+			c = [3]float64{255, 250, 210}
+		}
+		if top := ridge(x, 0.6, 0.42, 1.9); y > top {
+			c = mix([3]float64{190, 110, 150}, [3]float64{225, 150, 140}, (y-top)/0.3)
+			if y < 0.33+0.025*math.Sin(x*70)+0.012*math.Sin(x*170) {
+				c = [3]float64{255, 235, 230} // snow
+			}
+		}
+		if top := ridge(x+0.3, 0.64, 0.2, 4.1); y > top {
+			c = mix([3]float64{90, 60, 120}, [3]float64{130, 80, 130}, (y-top)/0.2)
+		}
+		// Firs on both sides
+		away := math.Abs(x-0.52) * 2
+		for _, size := range []float64{0.05, 0.032} {
+			at := math.Mod(x/size, 1) - 0.5
+			tall := (0.12 + 0.5*math.Pow(away, 3)) * (0.75 + 0.25*math.Sin(math.Floor(x/size)*7))
+			if up := shore - y; up >= 0 && away > 0.25 && math.Abs(at) < 0.5*(1-up/tall)*(0.65+0.35*math.Mod(up*40, 1)) {
+				c = [3]float64{20, 45, 50}
+			}
+		}
+		return c
+	}
 	for y := range h {
 		for x := range w {
 			fx, fy := float64(x)/float64(w), float64(y)/float64(h)
-			c := color.RGBA{uint8(90 + 165*fy), uint8(130 + 70*fy), uint8(240 - 130*fy), 255} // evening sky
-			if math.Hypot(float64(x)-0.7*float64(w), float64(y)-0.35*float64(h)) < 0.09*float64(w) {
-				c = color.RGBA{255, 235, 120, 255}
+			c := scene(fx, min(fy, shore))
+			if fy > shore {
+				deep := (fy - shore) / (1 - shore)
+				wave := 0.006 * math.Sin(fy*260+3*math.Sin(fx*11)) * (1 + 3*deep)
+				c = mix(scene(fx+wave, shore-(fy-shore)*1.5), [3]float64{20, 40, 100}, 0.25+0.45*deep)
 			}
-			if fy > 0.55+0.12*math.Sin(fx*7) {
-				c = color.RGBA{uint8(60 + 40*fx), uint8(110 + 50*fx), 80, 255}
-			}
-			if fy > 0.75 {
-				c = color.RGBA{30, uint8(80 + 60*math.Abs(math.Sin(fy*90))), uint8(130 + 60*fx), 255} // lake
-			}
-			if math.Abs(fx-0.25) < 0.012 && fy > 0.4 && fy < 0.8 || math.Hypot(fx-0.25, (fy-0.38)*float64(h)/float64(w)) < 0.07 {
-				c = color.RGBA{50, 60, 30, 255} // tree
-			}
-			img.Set(x, y, c)
+			img.Set(x, y, color.RGBA{uint8(c[0]), uint8(c[1]), uint8(c[2]), 255})
 		}
 	}
 	return img

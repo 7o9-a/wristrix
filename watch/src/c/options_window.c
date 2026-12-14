@@ -57,19 +57,25 @@ void options_window_push(const Options *options, void (*picked)(const char *text
 
 // --- one message ---
 
-enum { ROW_SPEAK, ROW_QUICK, ROW_REACTIONS };
+enum { ROW_PHOTO = -1, ROW_SPEAK, ROW_QUICK, ROW_REACTIONS };  // the first one only if there is a photo
 
 static int32_t s_chat, s_message;
 static bool s_newest;
+static uint8_t s_pic_w, s_pic_h;
 static Options s_reactions;
 
+static int prv_action(int row) {
+  return s_pic_h ? row - 1 : row;
+}
+
 static uint16_t prv_action_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return ROW_REACTIONS + s_reactions.count;
+  return (s_pic_h ? 1 : 0) + ROW_REACTIONS + s_reactions.count;
 }
 
 static void prv_action_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
-  const char *text = index->row == ROW_SPEAK ? str(s_newest ? S_SPEAK : S_ANSWER) : index->row == ROW_QUICK ? str(S_QUICK)
-                                                                                  : s_reactions.items[index->row - ROW_REACTIONS];
+  const int row = prv_action(index->row);
+  const char *text = row == ROW_PHOTO ? str(S_VIEW) : row == ROW_SPEAK ? str(s_newest ? S_SPEAK : S_ANSWER) : row == ROW_QUICK ? str(S_QUICK)
+                                                                                                     : s_reactions.items[row - ROW_REACTIONS];
   look_draw_row(ctx, cell, text, NULL, GColorClear);
 }
 
@@ -83,7 +89,7 @@ static void prv_quick_picked(const char *text) {
 
 static void prv_action_select(MenuLayer *menu, MenuIndex *index, void *context) {
   activity();
-  const int row = index->row;
+  const int row = prv_action(index->row);
   if (row == ROW_QUICK && !g_model.quick.count) {
     return;
   }
@@ -92,7 +98,9 @@ static void prv_action_select(MenuLayer *menu, MenuIndex *index, void *context) 
     utf8_copy(emoji, s_reactions.items[row - ROW_REACTIONS], sizeof(emoji));
   }
   window_stack_remove(s_actions, false);
-  if (row == ROW_SPEAK) {
+  if (row == ROW_PHOTO) {
+    photo_window_push(s_chat, s_message, s_pic_w, s_pic_h);
+  } else if (row == ROW_SPEAK) {
     reply_dictate(s_chat, prv_answer_to());
   } else if (row == ROW_QUICK) {
     options_window_push(&g_model.quick, prv_quick_picked);
@@ -107,8 +115,8 @@ static void prv_actions_load(Window *window) {
     .get_num_rows = prv_action_rows, .get_cell_height = prv_height, .draw_row = prv_action_row, .select_click = prv_action_select,
     .selection_changed = prv_moved});
   look_setup_menu(s_actions_menu, window);
-  // Starts on the first reaction: speaking has a button of its own
-  if (s_reactions.count) {
+  // Starts on the photo or the first reaction: speaking has a button of its own
+  if (s_reactions.count && !s_pic_h) {
     menu_layer_set_selected_index(s_actions_menu, MenuIndex(0, ROW_REACTIONS), PBL_IF_ROUND_ELSE(MenuRowAlignCenter, MenuRowAlignNone), false);
   }
 }
@@ -119,12 +127,14 @@ static void prv_actions_unload(Window *window) {
   s_actions = NULL;
 }
 
-void actions_window_push(int32_t chat, int32_t message, bool newest) {
+void actions_window_push(int32_t chat, const Message *message, bool newest) {
   if (s_actions) {
     return;
   }
   s_chat = chat;
-  s_message = message;
+  s_message = message->id;
+  s_pic_w = message->pic_w;
+  s_pic_h = message->pic_h;
   s_newest = newest;
   s_reactions = g_model.reactions;
   s_actions = window_create();

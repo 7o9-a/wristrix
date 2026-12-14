@@ -47,7 +47,7 @@ void on_read(void) {
 
 static void prv_idle(void *data) {
   s_idle = NULL;
-  if (!prv_busy()) {
+  if (!prv_busy() || photo_window_open()) {
     leave();
   } else {
     s_idle = app_timer_register(IDLE_MS, prv_idle, NULL);  // busy replying
@@ -174,7 +174,8 @@ void on_chats(void) {
 }
 
 void on_look(void) {
-  list_window_reload();
+  list_window_look();
+  notice_look();
   chat_window_look();
 }
 

@@ -591,6 +591,14 @@ func TestBridge(t *testing.T) {
 	if l, r := pixels[pixels[16+80*60]>>4], pixels[pixels[16+80*60+79]&15]; l != 0xf0 || r != 0xff {
 		t.Fatalf("photo has the wrong colours: %x %x", l, r)
 	}
+	var part WatchPicture
+	page.ok("GET", fmt.Sprintf("%s/picture/%d?w=800&h=600&x=300&y=200&cw=260&ch=250&colors=16", chat, in.Msg), token, nil, &part)
+	if part.W != 260 || part.H != 250 || part.Data[:20] != small.Data[:20] {
+		t.Errorf("part of a photo: %dx%d", part.W, part.H)
+	}
+	if code, _ := page.do("GET", fmt.Sprintf("%s/picture/%d?w=800&h=600&x=700&y=0&cw=200&ch=200", chat, in.Msg), token, nil, nil); code != 400 {
+		t.Errorf("a part outside the photo: %d", code)
+	}
 	if code, _ := page.do("GET", fmt.Sprintf("%s/picture/%d?w=160&h=140", chat, unseen), token, nil, nil); code != 404 {
 		t.Fatal("a picture of a text message:", code)
 	}

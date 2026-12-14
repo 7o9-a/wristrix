@@ -145,6 +145,10 @@ test('finds people, answers one message and passes on the text size', async () =
   assert.equal(t.page({ type: 'left', left: true }).left, true);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 });
+  assert.equal(t.page({ type: 'colour', colour: 6 }).colour, 6);
+  assert.equal(t.page({ type: 'dark', dark: true }).dark, true);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 8 + 6 * 16 });
 });
 
 test('marks favourites and leaves out what does not fit on a small watch', () => {
@@ -232,4 +236,22 @@ test('without an address the watch points to the settings', async () => {
   assert.equal(t.page({ type: 'server', server: 'pebble.test/' }).server, 'https://pebble.test');
   await t.settle();
   assert.equal(t.sent.at(-1).Type, P.Type.PAIR);
+});
+
+test('sends the part of a photo that is in view, and only the last one asked for', async () => {
+  const route = (x) => 'GET chats/7/picture/3?w=520&h=390&x=' + x + '&y=10&cw=260&ch=250&colors=16&latin=1';
+  const bytes = Buffer.alloc(2500, 7), part = [200, { w: 260, h: 250, data: bytes.toString('base64') }];
+  const t = setup({ [route(0)]: part, [route(50)]: part, [route(90)]: [200, { w: 200, h: 150, data: 'AAAA' }] }, { token: 'tok' });
+  const ask = (op, x) => t.core.onAppMessage({ Type: P.Cmd.PHOTO, Id: 7, Msg: 3, Op: op, Text: x === undefined ? '' : `520 390 ${x} 10 260 250` });
+  ask(1, 0); ask(2, 50);
+  await t.settle();
+  assert.deepEqual(t.sent.map(m => [m.Type, m.Op, m.Index, m.Count, m.Data.length]), [[14, 2, 0, 2500, 1100], [14, 2, 1100, 2500, 1100], [14, 2, 2200, 2500, 300]]);
+  t.sent.length = 0;
+  ask(3, 90);  // an older bridge
+  await t.settle();
+  assert.deepEqual(t.sent, [{ Type: P.Type.PHOTO, Op: 3, Index: 0, Count: 0 }]);
+  t.sent.length = 0;
+  ask(4, 0); ask(0);  // closed at once
+  await t.settle();
+  assert.deepEqual(t.sent, []);
 });

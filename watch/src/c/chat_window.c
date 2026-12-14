@@ -7,7 +7,7 @@
 // On a rectangular screen the messages are one long page. On a round one text has to follow the edge, so
 // they are put on pages: as many whole messages as fit, and long ones on several pages.
 //
-// The selected message has bigger letters and a frame. Its text stays on white, for the contrast.
+// The selected message has bigger letters and a frame. Its text stays on the background, for the contrast.
 
 #define HEAD_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
 #define HEAD_H PBL_IF_ROUND_ELSE(36, BIG ? 32 : 24)
@@ -38,7 +38,7 @@ static uint8_t s_page[MAX_MESSAGES], s_pages;       // counted from the end
 static int16_t s_either[MAX_MESSAGES][2];           // heights when not selected and when selected
 #endif
 #if defined(PBL_COLOR)
-static GBitmap *s_tint;        // a lighter green than the display has: every other pixel is white
+static GBitmap *s_tint;        // a lighter shade than the display has: every other pixel is the background
 #endif
 static int s_selected;
 static int16_t s_target;       // where the view is or is scrolling to
@@ -359,10 +359,10 @@ static void prv_icon_arrow(GContext *ctx, GPoint c, int u, int direction) {
 
 // What the button next to it does
 static void prv_draw_hint(GContext *ctx, GPoint c, int r) {
-  graphics_context_set_fill_color(ctx, ACCENT);
+  graphics_context_set_fill_color(ctx, colours()->accent);
   graphics_fill_circle(ctx, c, r);
-  graphics_context_set_stroke_color(ctx, GColorWhite);
-  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_context_set_stroke_color(ctx, colours()->on_accent);
+  graphics_context_set_fill_color(ctx, colours()->on_accent);
 }
 
 static void prv_icon_more(GContext *ctx, GPoint c, int u) {
@@ -373,9 +373,9 @@ static void prv_icon_more(GContext *ctx, GPoint c, int u) {
 
 static void prv_draw_frame(Layer *layer, GContext *ctx) {
   const GRect b = layer_get_bounds(layer);
-  graphics_context_set_fill_color(ctx, ACCENT);
+  graphics_context_set_fill_color(ctx, colours()->accent);
   graphics_fill_rect(ctx, GRect(0, 0, b.size.w, HEAD_H), 0, GCornerNone);
-  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_context_set_text_color(ctx, colours()->on_accent);
 #if defined(PBL_ROUND)
   const int16_t inset = round_inset(14, HEAD_H) + 4;
   graphics_draw_text(ctx, s_chat.name, fonts_get_system_font(HEAD_FONT), GRect(inset, 8, b.size.w - 2 * inset, 24),
@@ -404,14 +404,14 @@ static void prv_draw_frame(Layer *layer, GContext *ctx) {
     return;
   }
   if (prv_more_below() || !prv_newest()) {
-    graphics_context_set_stroke_color(ctx, ACCENT);
+    graphics_context_set_stroke_color(ctx, colours()->mark);
     graphics_context_set_stroke_width(ctx, BIG ? 3 : 2);
     prv_icon_arrow(ctx, down, PBL_IF_ROUND_ELSE(6, u), 1);
   } else {
 #if defined(PBL_ROUND)
-    graphics_context_set_fill_color(ctx, ACCENT);
+    graphics_context_set_fill_color(ctx, colours()->accent);
     graphics_fill_circle(ctx, down, 10);
-    graphics_context_set_fill_color(ctx, GColorWhite);
+    graphics_context_set_fill_color(ctx, colours()->on_accent);
 #else
     prv_draw_hint(ctx, GPoint(select.x, down.y), r);
 #endif
@@ -436,8 +436,8 @@ static void prv_draw_mark(GContext *ctx, int i) {
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, name, 4, GCornersTop);
 #endif
-  graphics_context_set_stroke_color(ctx, ACCENT);
-  graphics_context_set_fill_color(ctx, ACCENT);
+  graphics_context_set_stroke_color(ctx, colours()->mark);
+  graphics_context_set_fill_color(ctx, colours()->mark);
 #if defined(PBL_ROUND)
   graphics_fill_rect(ctx, GRect(0, top, box.size.w, LINE), 0, GCornerNone);
   graphics_fill_rect(ctx, GRect(0, top + h - LINE, box.size.w, LINE), 0, GCornerNone);
@@ -467,12 +467,12 @@ static void prv_draw_picture(GContext *ctx, const Message *m, int16_t y) {
     graphics_draw_bitmap_in_rect(ctx, bitmap, size);
     return;
   }
-  graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorBlack));
+  graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(colours()->line, GColorBlack));
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_rect(ctx, box);
   box.origin.y += (box.size.h - look()->small_h) / 2 - 2;
   box.size.h = look()->small_h + 4;
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, GColorBlack));
+  graphics_context_set_text_color(ctx, colours()->grey);
   graphics_draw_text(ctx, str(S_PHOTO), fonts_get_system_font(look()->small), box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
@@ -495,7 +495,7 @@ static void prv_draw_message(GContext *ctx, int i) {
     prv_draw_mark(ctx, i);
   } else if (i + 1 < s_chat.count && i + 1 != s_selected && prv_bottom(i) / VIEW_H == s_tops[i + 1] / VIEW_H) {
     const int16_t w = PBL_IF_ROUND_ELSE(PBL_DISPLAY_WIDTH / 3, prv_text_box(0, 0).size.w);
-    graphics_context_set_fill_color(ctx, GColorLightGray);
+    graphics_context_set_fill_color(ctx, colours()->line);
     graphics_fill_rect(ctx, GRect(PBL_IF_ROUND_ELSE((PBL_DISPLAY_WIDTH - w) / 2, prv_text_box(0, 0).origin.x), prv_bottom(i) + GAP / 2, w, 1), 0, GCornerNone);
   }
   GRect box = prv_text_box(y, look()->small_h);
@@ -503,7 +503,7 @@ static void prv_draw_message(GContext *ctx, int i) {
   const int16_t on_screen = HEAD_H + y % VIEW_H, inset = round_inset(on_screen + head / 4, on_screen + head) + 5;
   box = GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, look()->small_h);
 #endif
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? GColorBlack : own ? GColorDarkGray : GColorDarkGreen,
+  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->grey : colours()->name,
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
   graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
@@ -514,7 +514,7 @@ static void prv_draw_message(GContext *ctx, int i) {
     return;
   }
   const int16_t before = head + prv_picture_h(i);
-  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_context_set_text_color(ctx, colours()->text);
   GTextAttributes *flow = prv_flow(y % VIEW_H + before);
   graphics_draw_text(ctx, m->text, fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
                      GTextOverflowModeWordWrap, align, flow);
@@ -527,7 +527,7 @@ static void prv_draw_content(Layer *layer, GContext *ctx) {
   const int16_t top = -layer_get_frame(layer).origin.y;
   if (!s_chat.count) {
     const int16_t h = 3 * look()->title_h + 6, inset = PBL_IF_ROUND_ELSE(24, SIDE + 6);
-    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_context_set_text_color(ctx, colours()->text);
     graphics_draw_text(ctx, s_note, fonts_get_system_font(look()->title),
                        GRect(inset, (VIEW_H - h) / 2 - 4, PBL_DISPLAY_WIDTH - 2 * inset, h), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
@@ -572,7 +572,7 @@ static void prv_used(void) {
 }
 
 static void prv_actions(void) {
-  actions_window_push(s_chat.id, s_chat.messages[s_selected].id, prv_newest());
+  actions_window_push(s_chat.id, &s_chat.messages[s_selected], prv_newest());
 }
 
 static void prv_answer(void) {
@@ -681,9 +681,15 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
   const int16_t y = p.y - HEAD_H + s_target;
   for (int i = 0; p.y >= HEAD_H && i < s_chat.count; i++) {
     if (y >= s_tops[i] - GAP / 2 && y < prv_bottom(i) + GAP / 2) {
+      const Message *m = &s_chat.messages[i];
+      const bool photo = m->pic_h && y >= s_tops[i] + prv_head_h() && y < s_tops[i] + prv_head_h() + prv_picture_h(i);
       prv_choose(i, i, false);
       prv_show_selected(false, false);
-      prv_actions();
+      if (photo) {
+        photo_window_push(s_chat.id, m->id, m->pic_w, m->pic_h);
+      } else {
+        prv_actions();
+      }
       return;
     }
   }
@@ -766,6 +772,15 @@ static void prv_listen_to_touch(void *data) {
 
 // --- window ---
 
+static void prv_colour(void) {
+  window_set_background_color(s_window, colours()->back);
+#if defined(PBL_COLOR)
+  for (int i = 0; s_tint && i < 64; i++) {
+    gbitmap_get_data(s_tint)[i / 8 * gbitmap_get_bytes_per_row(s_tint) + i % 8] = ((i / 8 + i) % 2 ? colours()->back : colours()->soft).argb;
+  }
+#endif
+}
+
 static void prv_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   const GRect b = layer_get_bounds(root);
@@ -774,15 +789,13 @@ static void prv_load(Window *window) {
   layer_set_update_proc(s_content, prv_draw_content);
 #if defined(PBL_COLOR)
   s_tint = gbitmap_create_blank(GSize(8, 8), GBitmapFormat8Bit);
-  for (int i = 0; s_tint && i < 64; i++) {
-    gbitmap_get_data(s_tint)[i / 8 * gbitmap_get_bytes_per_row(s_tint) + i % 8] = (i / 8 + i) % 2 ? GColorWhiteARGB8 : GColorMintGreenARGB8;
-  }
 #endif
   layer_add_child(s_view, s_content);
   layer_add_child(root, s_view);
   s_frame = layer_create(b);
   layer_set_update_proc(s_frame, prv_draw_frame);
   layer_add_child(root, s_frame);
+  prv_colour();
   window_set_click_config_provider(window, prv_clicks);
 #if defined(PBL_TOUCH)
   window_set_touch_bridge_disabled(window, true);  // a tap means the message under the finger here
@@ -797,6 +810,7 @@ static void prv_appear(Window *window) {
     s_touch_timer = app_timer_register(100, prv_listen_to_touch, NULL);
   }
 #endif
+  prv_pictures_soon();  // looking at a photo needed their memory
   on_chat_visible();
 }
 
@@ -895,6 +909,7 @@ void chat_window_show(const Conversation *c) {
 
 void chat_window_look(void) {
   if (s_window && window_is_loaded(s_window)) {
+    prv_colour();
     prv_relayout();
     prv_show_selected(false, false);
   }

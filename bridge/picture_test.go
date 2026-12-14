@@ -58,12 +58,40 @@ func TestForPebble(t *testing.T) {
 		}
 		img.Set(i%90, i/90, c)
 	}
-	p := forPebble(img, 30, 30, true)
+	p := forPebble(img, 30, 30, toneOf(img), true)
 	data, _ := base64.StdEncoding.DecodeString(p.Data)
 	if p.W != 30 || p.H != 20 || len(data) != 4*20 || data[0] != 0xff || data[3] != 0 {
 		t.Errorf("%dx%d, %d bytes, %x", p.W, p.H, len(data), data[:4])
 	}
-	if p = forPebble(image.NewRGBA(image.Rect(0, 0, 1, 5000)), 30, 30, false); p.W != 1 || p.H != 30 {
+	thin := image.NewRGBA(image.Rect(0, 0, 1, 5000))
+	if p = forPebble(thin, 30, 30, toneOf(thin), false); p.W != 1 || p.H != 30 {
 		t.Errorf("a thin picture is %dx%d", p.W, p.H)
+	}
+}
+
+func TestPartForPebble(t *testing.T) {
+	img := landscape(400, 300)
+	look := toneOf(img)
+	whole, part := partForPebble(img, 200, 150, image.Rect(0, 0, 200, 150), look, false), partForPebble(img, 200, 150, image.Rect(150, 10, 190, 50), look, false)
+	a, _ := base64.StdEncoding.DecodeString(whole.Data)
+	b, _ := base64.StdEncoding.DecodeString(part.Data)
+	if part.W != 40 || part.H != 40 || len(b) != 16+20*40 || string(a[:16]) != string(b[:16]) {
+		t.Fatalf("%dx%d, %d bytes", part.W, part.H, len(b))
+	}
+	// The dots differ, but on average it has to be the same spot of the picture
+	average := func(data []byte, row, x, y int) (sum int) {
+		for i := range 20 * 40 {
+			two := data[16+(y+i/20)*row+x/2+i%20]
+			for _, c := range []byte{two >> 4, two & 15} {
+				sum += int(data[c] >> 2 & 3)
+			}
+		}
+		return
+	}
+	if d := average(a, 100, 150, 10) - average(b, 20, 0, 0); d < -80 || d > 80 {
+		t.Error("another part of the picture:", d)
+	}
+	if got := reduce(landscape(400, 300), 100).Bounds(); got != image.Rect(0, 0, 100, 75) {
+		t.Error(got)
 	}
 }

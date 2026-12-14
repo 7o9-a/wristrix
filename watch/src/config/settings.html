@@ -24,7 +24,7 @@ summary { font-weight: 600; }
 <details id="bridge">
 <summary id="label"></summary>
 <form id="form">
-<p id="addressHint"></p>
+<p><span id="addressHint"></span> <a id="how" href="https://github.com/gymnae/wristrix#run-a-bridge"></a></p>
 <input id="server" inputmode="url" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="https://pebble.example.org" aria-labelledby="label" required>
 <button id="save" class="second"></button>
 </form>
@@ -34,17 +34,28 @@ summary { font-weight: 600; }
 <label for="left" id="leftLabel"></label>
 <select id="left"><option value="0"></option><option value="1"></option></select>
 <p id="leftHint"></p>
+<div id="colours" hidden>
+<label for="colour" id="colourLabel"></label>
+<select id="colour"></select>
+<label for="dark" id="darkLabel"></label>
+<select id="dark"><option value="0"></option><option value="1"></option></select>
+<p id="colourHint"></p>
+</div>
 <script>
 var TEXT = {
   en: { label: 'Address of your bridge', addressHint: 'The bridge is the small server that connects your watch to Matrix. Whoever runs it knows its address.',
     save: 'Save', size: 'Text size on the watch', sizes: ['Small', 'Medium', 'Large'],
     left: 'Buttons of the watch', lefts: ['On the right', 'On the left'], leftHint: 'If you use the left-handed mode of the watch, choose “On the left”. The watch doesn’t tell apps about it.',
+    how: 'How to run one', colour: 'Colour', colours: ['Wristrix green', 'Red', 'Orange', 'Yellow', 'Green', 'Cyan', 'Light blue', 'Periwinkle', 'Purple', 'Magenta', 'Pink'],
+    dark: 'Background', darks: ['Light', 'Dark'], colourHint: 'These are the accent colours of the watch. To match its theme, choose what is set there under Settings → Themes. The watch doesn’t tell apps about it; its own default is light blue.',
     waiting: 'One moment…', address: 'First enter the address of your bridge.',
     signin: 'Sign in with your Matrix account. The watch is then connected by itself.', go: 'Sign in',
     linked: 'This watch is connected.', more: 'Replies, reactions and account' },
   de: { label: 'Adresse deiner Bridge', addressHint: 'Die Bridge ist der kleine Server, der deine Uhr mit Matrix verbindet. Wer sie betreibt, kennt die Adresse.',
     save: 'Speichern', size: 'Schriftgröße auf der Uhr', sizes: ['Klein', 'Mittel', 'Groß'],
     left: 'Knöpfe der Uhr', lefts: ['Rechts', 'Links'], leftHint: 'Wenn deine Uhr auf „Linkshändig“ eingestellt ist, wähle „Links“. Die Uhr verrät es den Apps nicht.',
+    how: 'So betreibst du eine', colour: 'Farbe', colours: ['Wristrix-Grün', 'Rot', 'Orange', 'Gelb', 'Grün', 'Cyan', 'Hellblau', 'Immergrün', 'Violett', 'Magenta', 'Rosa'],
+    dark: 'Hintergrund', darks: ['Hell', 'Dunkel'], colourHint: 'Das sind die Akzentfarben der Uhr. Damit es zu ihrem Design passt, wähle, was dort unter Einstellungen → Designs steht. Die Uhr verrät es den Apps nicht; ihr eigener Standard ist Hellblau.',
     waiting: 'Einen Moment …', address: 'Gib zuerst die Adresse deiner Bridge ein.',
     signin: 'Melde dich mit deinem Matrix-Konto an. Die Uhr wird dann von selbst verbunden.', go: 'Anmelden',
     linked: 'Diese Uhr ist verbunden.', more: 'Antworten, Reaktionen und Konto' }
@@ -66,6 +77,15 @@ function show(s) {
   t.lefts.forEach(function (name, i) { $('left').options[i].textContent = name; });
   $('left').value = s.left ? 1 : 0;
   $('leftHint').textContent = t.leftHint;
+  $('how').textContent = t.how;
+  $('colours').hidden = !s.colours;
+  $('colourLabel').textContent = t.colour;
+  t.colours.forEach(function (name, i) { $('colour').options[i] = new Option(name, i); });
+  $('colour').value = s.colour || 0;
+  $('darkLabel').textContent = t.dark;
+  t.darks.forEach(function (name, i) { $('dark').options[i].textContent = name; });
+  $('dark').value = s.dark ? 1 : 0;
+  $('colourHint').textContent = t.colourHint;
   if (s.server === '') $('bridge').open = true;
   if (s.server && s.server !== server) {
     $('server').value = server = s.server;
@@ -80,12 +100,17 @@ Pebble.addEventListener('ready', function (e) {
 // The watch app closes when nobody uses it, and these settings need it.
 setInterval(function () { ask({ type: 'get' }); }, 60000);
 $('go').onclick = function () { location.href = server + '/'; };
+$('how').onclick = function (e) {
+  if (Pebble.openUrl) { e.preventDefault(); Pebble.openUrl($('how').href); }
+};
 $('form').onsubmit = function (e) {
   e.preventDefault();
   ask({ type: 'server', server: $('server').value });
 };
 $('size').onchange = function () { ask({ type: 'size', size: Number($('size').value) }); };
 $('left').onchange = function () { ask({ type: 'left', left: $('left').value === '1' }); };
+$('colour').onchange = function () { ask({ type: 'colour', colour: Number($('colour').value) }); };
+$('dark').onchange = function () { ask({ type: 'dark', dark: $('dark').value === '1' }); };
 </script>
 </body>
 </html>

@@ -44,7 +44,7 @@ static const char *const s_strings[2][S_COUNT] = {
     [S_EMPTY] = "No messages", [S_FAVOURITES] = "Favourites", [S_RECENT] = "Recent", [S_NEW] = "New message",
     [S_WHO] = "Say a name", [S_SEARCHING] = "Searching…", [S_NOBODY] = "Nobody found\nSelect: try again", [S_CHOOSE] = "To whom?",
     [S_SPEAK] = "Speak", [S_QUICK] = "Quick reply", [S_ANSWER] = "Answer this", [S_START] = "Select: speak your message",
-    [S_PHOTO] = "Photo", [S_SETUP] = "To get started, open the settings of Wristrix in the Pebble app",
+    [S_PHOTO] = "Photo", [S_VIEW] = "View photo", [S_NO_PICTURE] = "Can’t show this photo", [S_SETUP] = "To get started, open the settings of Wristrix in the Pebble app",
   },
   {
     [S_LOADING] = "Lädt…", [S_NO_PHONE] = "Handy nicht erreichbar", [S_OFFLINE] = "Keine Verbindung zur Bridge",
@@ -53,7 +53,7 @@ static const char *const s_strings[2][S_COUNT] = {
     [S_EMPTY] = "Keine Nachrichten", [S_FAVOURITES] = "Favoriten", [S_RECENT] = "Zuletzt", [S_NEW] = "Neue Nachricht",
     [S_WHO] = "Namen sagen", [S_SEARCHING] = "Sucht…", [S_NOBODY] = "Niemand gefunden\nMitte: nochmal", [S_CHOOSE] = "An wen?",
     [S_SPEAK] = "Sprechen", [S_QUICK] = "Schnellantwort", [S_ANSWER] = "Darauf antworten", [S_START] = "Mitte: Nachricht sprechen",
-    [S_PHOTO] = "Foto", [S_SETUP] = "Zum Einrichten öffne in der Pebble-App die Einstellungen von Wristrix",
+    [S_PHOTO] = "Foto", [S_VIEW] = "Foto ansehen", [S_NO_PICTURE] = "Foto geht hier nicht", [S_SETUP] = "Zum Einrichten öffne in der Pebble-App die Einstellungen von Wristrix",
   },
 };
 

@@ -16,7 +16,7 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   const int16_t th = s_title[0] ? graphics_text_layout_get_content_size(s_title, title, room, GTextOverflowModeWordWrap, GTextAlignmentCenter).h : 0;
   const int16_t xh = s_text[0] ? graphics_text_layout_get_content_size(s_text, text, room, GTextOverflowModeWordWrap, GTextAlignmentCenter).h : 0;
   int16_t y = (b.size.h - th - xh - 8) / 2 - 4;
-  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_context_set_text_color(ctx, colours()->on_accent);
   // The code goes below its explanation, anything else above
   if (s_big) {
     graphics_draw_text(ctx, s_text, text, GRect(inset, y, w, xh + 8), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
@@ -62,10 +62,16 @@ void notice_show(const char *title, const char *text, bool big_title) {
     return;
   }
   s_window = window_create();
-  window_set_background_color(s_window, ACCENT);
+  window_set_background_color(s_window, colours()->accent);
   window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .unload = prv_unload});
   window_set_click_config_provider(s_window, prv_clicks);
   window_stack_push(s_window, true);
+}
+
+void notice_look(void) {
+  if (s_window) {
+    window_set_background_color(s_window, colours()->accent);
+  }
 }
 
 void notice_hide(void) {

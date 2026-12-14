@@ -49,7 +49,8 @@ static void prv_set_state(State state) {
   }
   static const StringId texts[] = {S_SENDING, S_SENT, S_NOT_SENT};
   text_layer_set_text(s_label, str(texts[state]));
-  window_set_background_color(s_window, state == FAILED ? PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorBlack) : ACCENT);
+  window_set_background_color(s_window, state == FAILED ? PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorBlack) : colours()->accent);
+  text_layer_set_text_color(s_label, state == FAILED ? GColorWhite : colours()->on_accent);
   if (s_timer) {
     app_timer_cancel(s_timer);
     s_timer = NULL;
@@ -82,7 +83,6 @@ static void prv_load(Window *window) {
   const int16_t h = BIG ? 72 : 60;
   s_label = text_layer_create(GRect(6, (b.size.h - h) / 2 - 4, b.size.w - 12, h + 8));
   text_layer_set_background_color(s_label, GColorClear);
-  text_layer_set_text_color(s_label, GColorWhite);
   text_layer_set_font(s_label, fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD));
   text_layer_set_text_alignment(s_label, GTextAlignmentCenter);
   layer_add_child(root, text_layer_get_layer(s_label));

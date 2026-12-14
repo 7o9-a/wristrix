@@ -61,6 +61,7 @@ func (b *Bridge) dropAccount(a *Account, forget bool) {
 		}
 	}
 	_ = b.store.deactivateUser(a.User)
+	b.pictures.forget()
 	if forget {
 		for _, table := range []string{"device", "push", "chat", "op"} {
 			_, _ = b.store.db.Exec(`DELETE FROM `+table+` WHERE user_id = ?`, a.User)

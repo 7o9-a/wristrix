@@ -130,5 +130,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" wristrix.apk --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Wristrix ${GITHUB_REF_NAME#v}" \
-            --notes "Image: \`$REPO:${GITHUB_REF_NAME#v}\`. It brings the watch app and the Android app along: install both from your bridge's web page."
+          gh release create "$GITHUB_REF_NAME" wristrix.apk wristrix.pbw --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Wristrix ${GITHUB_REF_NAME#v}" \
+            --notes "Image: \`$REPO:${GITHUB_REF_NAME#v}\`. It brings the watch app and the Android app along: install both from your bridge's web page. \`wristrix.pbw\` is for the appstore, it asks for the address of your bridge."

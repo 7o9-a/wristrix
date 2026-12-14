@@ -85,10 +85,25 @@ const (
 
 // pictures remembers what was made lately. Only one is made at a time, as big photos need memory.
 type pictures struct {
-	work sync.Mutex
-	mu   sync.Mutex
-	made map[string]*WatchPicture
+	work  sync.Mutex
+	mu    sync.Mutex
+	made  map[string]*WatchPicture
+	tones map[string]*tone
+	// The photo somebody is looking at closely: every move on the watch asks for another part of it
+	closeUp    image.Image
+	closeUpKey string
 }
+
+// forget is for when somebody leaves. For the others the pictures are just made again.
+func (p *pictures) forget() {
+	p.work.Lock()
+	defer p.work.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.made, p.tones, p.closeUp, p.closeUpKey = nil, nil, nil, ""
+}
+
+const maxCloseUp = 1600 // pixels, the longer side
 
 // WatchPicture has 16 bytes of palette (not with two colours), then the rows from the top.
 type WatchPicture struct {
@@ -107,9 +122,16 @@ func (b *Bridge) apiPicture(w http.ResponseWriter, r *http.Request, a *Account) 
 		return errNotFound
 	}
 	q := r.URL.Query()
-	width, _ := strconv.Atoi(q.Get("w"))
-	height, _ := strconv.Atoi(q.Get("h"))
-	if width < 8 || height < 8 || width > 260 || height > 260 {
+	number := func(name string) int { n, _ := strconv.Atoi(q.Get(name)); return n }
+	width, height := number("w"), number("h")
+	// With cw and ch only this part of the picture, which is then exactly w by h as a whole
+	part := image.Rect(number("x"), number("y"), number("x")+number("cw"), number("y")+number("ch"))
+	closer := !part.Empty()
+	if closer {
+		if width > maxCloseUp || height > maxCloseUp || !part.In(image.Rect(0, 0, width, height)) || part.Dx() > 260 || part.Dy() > 260 {
+			return userError("bad_request")
+		}
+	} else if width < 8 || height < 8 || width > 260 || height > 260 {
 		return userError("bad_request")
 	}
 	ctx := a.ctx(r.Context())
@@ -124,21 +146,46 @@ func (b *Bridge) apiPicture(w http.ResponseWriter, r *http.Request, a *Account) 
 		return errNotFound
 	}
 	mono := q.Get("colors") == "2"
-	key := fmt.Sprint(a.User, " ", msg, " ", width, "x", height, " ", mono)
+	photo := fmt.Sprint(a.User, " ", msg)
+	key := fmt.Sprint(photo, " ", width, "x", height, " ", part, " ", mono)
 	b.pictures.mu.Lock()
 	out := b.pictures.made[key]
 	b.pictures.mu.Unlock()
 	if out == nil {
 		b.pictures.work.Lock()
 		defer b.pictures.work.Unlock()
-		img, err := a.fetchPicture(ctx, full, small)
-		if errors.Is(err, context.Canceled) {
-			return err
-		} else if err != nil {
-			a.log.Warn().Err(err).Msg("Cannot show picture")
-			return errNotFound
+		img := b.pictures.closeUp
+		if !closer || b.pictures.closeUpKey != photo {
+			if closer {
+				img, err = a.fetchPicture(ctx, full, small)
+			} else {
+				img, err = a.fetchSmallPicture(ctx, full, small)
+			}
+			if errors.Is(err, context.Canceled) {
+				return err
+			} else if err != nil {
+				a.log.Warn().Err(err).Msg("Cannot show picture")
+				return errNotFound
+			}
 		}
-		out = forPebble(img, width, height, mono)
+		if closer && b.pictures.closeUpKey != photo {
+			img = reduce(img, maxCloseUp)
+			b.pictures.closeUp, b.pictures.closeUpKey = img, photo
+		}
+		// The same colours for every part and size of a photo, so that the watch can mix them on its screen
+		look := b.pictures.tones[photo]
+		if look == nil {
+			look = toneOf(img)
+			if b.pictures.tones == nil || len(b.pictures.tones) >= maxPictureCache {
+				b.pictures.tones = map[string]*tone{}
+			}
+			b.pictures.tones[photo] = look
+		}
+		if closer {
+			out = partForPebble(img, width, height, part, look, mono)
+		} else {
+			out = forPebble(img, width, height, look, mono)
+		}
 		b.pictures.mu.Lock()
 		if b.pictures.made == nil || len(b.pictures.made) >= maxPictureCache {
 			b.pictures.made = map[string]*WatchPicture{}
@@ -150,8 +197,8 @@ func (b *Bridge) apiPicture(w http.ResponseWriter, r *http.Request, a *Account) 
 	return nil
 }
 
-// fetchPicture prefers a smaller version, which is plenty for a watch.
-func (a *Account) fetchPicture(ctx context.Context, full, small pictureFile) (img image.Image, err error) {
+// fetchSmallPicture prefers a smaller version, which is plenty for a watch.
+func (a *Account) fetchSmallPicture(ctx context.Context, full, small pictureFile) (img image.Image, err error) {
 	if small.there() {
 		if img, err = a.loadPicture(ctx, small, false); err == nil {
 			return
@@ -166,6 +213,16 @@ func (a *Account) fetchPicture(ctx context.Context, full, small pictureFile) (im
 		return a.loadPicture(ctx, full, false)
 	}
 	return
+}
+
+// fetchPicture prefers the original, to look at it closely. Some are too big, and videos have none.
+func (a *Account) fetchPicture(ctx context.Context, full, small pictureFile) (image.Image, error) {
+	if full.there() {
+		if img, err := a.loadPicture(ctx, full, false); err == nil || errors.Is(err, context.Canceled) {
+			return img, err
+		}
+	}
+	return a.fetchSmallPicture(ctx, full, small)
 }
 
 func (a *Account) loadPicture(ctx context.Context, f pictureFile, thumbnail bool) (image.Image, error) {
@@ -291,17 +348,41 @@ func upright(img image.Image, how int) image.Image {
 	return turned{img, how}
 }
 
-// forPebble fits a picture into a box and gives it the watch's colours.
-func forPebble(img image.Image, width, height int, mono bool) *WatchPicture {
+// reduce makes a picture smaller so that its longer side is at most this long.
+func reduce(img image.Image, longest int) image.Image {
 	b := img.Bounds()
-	w, h := width, max(b.Dy()*width/b.Dx(), 1)
+	if b.Dx() <= longest && b.Dy() <= longest {
+		return img
+	}
+	w, h := fit(b, longest, longest)
+	return scaled(img, w, h, image.Rect(0, 0, w, h), draw.BiLinear)
+}
+
+func fit(b image.Rectangle, width, height int) (w, h int) {
+	w, h = width, max(b.Dy()*width/b.Dx(), 1)
 	if h > height {
 		w, h = max(b.Dx()*height/b.Dy(), 1), height
 	}
-	small := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.Draw(small, small.Rect, image.White, image.Point{}, draw.Src) // behind see-through stickers
-	draw.CatmullRom.Scale(small, small.Rect, img, b, draw.Over, nil)
-	px := stretch(small)
+	return
+}
+
+// scaled returns a part of the picture as it is when the whole is w by h.
+func scaled(img image.Image, w, h int, part image.Rectangle, by draw.Scaler) *image.RGBA {
+	out := image.NewRGBA(part)
+	draw.Draw(out, part, image.White, image.Point{}, draw.Src) // behind see-through stickers
+	by.Scale(out, image.Rect(0, 0, w, h), img, img.Bounds(), draw.Over, nil)
+	return out
+}
+
+// forPebble fits a picture into a box and gives it the watch's colours.
+func forPebble(img image.Image, width, height int, look *tone, mono bool) *WatchPicture {
+	w, h := fit(img.Bounds(), width, height)
+	return partForPebble(img, w, h, image.Rect(0, 0, w, h), look, mono)
+}
+
+func partForPebble(img image.Image, width, height int, part image.Rectangle, look *tone, mono bool) *WatchPicture {
+	px := look.apply(scaled(img, width, height, part, draw.CatmullRom))
+	w, h := part.Dx(), part.Dy()
 	out := &WatchPicture{W: w, H: h}
 	if mono {
 		row := (w + 7) / 8
@@ -314,13 +395,12 @@ func forPebble(img image.Image, width, height int, mono bool) *WatchPicture {
 		out.Data = base64.StdEncoding.EncodeToString(data)
 		return out
 	}
-	palette := bestColours(px, w)
 	row := (w + 1) / 2
 	data := make([]byte, 16+row*h)
-	for i, c := range palette {
+	for i, c := range look.palette {
 		data[i] = 0xc0 | byte(c[0]/85)<<4 | byte(c[1]/85)<<2 | byte(c[2]/85)
 	}
-	for i, c := range dither(px, w, palette) {
+	for i, c := range dither(px, w, look.palette) {
 		data[16+i/w*row+i%w/2] |= byte(c) << (4 * (1 - i%w%2)) // the left one is in the upper half
 	}
 	out.Data = base64.StdEncoding.EncodeToString(data)
@@ -329,22 +409,37 @@ func forPebble(img image.Image, width, height int, mono bool) *WatchPicture {
 
 type rgb [3]float32
 
-// stretch uses the whole range from black to white. The displays have little contrast.
-func stretch(img *image.RGBA) []rgb {
-	n := len(img.Pix) / 4
-	px, light := make([]rgb, n), make([]float64, n)
-	for i := range px {
-		px[i] = rgb{float32(img.Pix[4*i]), float32(img.Pix[4*i+1]), float32(img.Pix[4*i+2])}
-		light[i] = float64(0.3*px[i][0] + 0.59*px[i][1] + 0.11*px[i][2])
+// tone is what a photo needs to look good on the watch: its darkest and lightest part, and its colours.
+type tone struct {
+	low, high float32
+	palette   []rgb
+}
+
+// toneOf uses the whole range from black to white, as the displays have little contrast.
+func toneOf(img image.Image) *tone {
+	w, h := fit(img.Bounds(), 160, 160)
+	small := scaled(img, w, h, image.Rect(0, 0, w, h), draw.ApproxBiLinear)
+	t := &tone{0, 255, nil}
+	px := t.apply(small)
+	light := make([]float64, len(px))
+	for i, p := range px {
+		light[i] = float64(0.3*p[0] + 0.59*p[1] + 0.11*p[2])
 	}
 	sort.Float64s(light)
-	low, high := float32(light[n/50]), float32(light[n-1-n/50])
-	if high-low < 60 { // nearly one colour: leave it alone
-		return px
+	low, high := float32(light[len(px)/50]), float32(light[len(px)-1-len(px)/50])
+	if high-low >= 60 { // otherwise nearly one colour: leave it alone
+		t.low, t.high = low, high
+		px = t.apply(small)
 	}
+	t.palette = bestColours(px, w)
+	return t
+}
+
+func (t *tone) apply(img *image.RGBA) []rgb {
+	px := make([]rgb, len(img.Pix)/4)
 	for i := range px {
 		for c := range px[i] {
-			px[i][c] = min(max((px[i][c]-low)*255/(high-low), 0), 255)
+			px[i][c] = min(max((float32(img.Pix[4*i+c])-t.low)*255/(t.high-t.low), 0), 255)
 		}
 	}
 	return px

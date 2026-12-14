@@ -57,7 +57,7 @@ static void prv_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *co
                   GColorClear);
     return;
   }
-  const GColor dot = menu_cell_layer_is_highlighted(cell) ? GColorWhite : PBL_IF_COLOR_ELSE(GColorRed, GColorBlack);
+  const GColor dot = menu_cell_layer_is_highlighted(cell) ? colours()->on_accent : PBL_IF_COLOR_ELSE(GColorRed, GColorBlack);
   look_draw_row(ctx, cell, c->name, c->preview, c->flags & FLAG_UNREAD ? dot : GColorClear);
 }
 
@@ -116,6 +116,13 @@ void list_window_push(void) {
   s_window = window_create();
   window_set_window_handlers(s_window, (WindowHandlers){.load = prv_load, .appear = prv_appear, .unload = prv_unload});
   window_stack_push(s_window, false);
+}
+
+void list_window_look(void) {
+  if (s_window && window_is_loaded(s_window)) {
+    look_colour_menu(s_menu, s_window);
+    list_window_reload();
+  }
 }
 
 void list_window_reload(void) {

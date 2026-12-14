@@ -139,6 +139,15 @@ void picture_received(int32_t message, int w, int h, int index, int count, const
   chat_window_picture();
 }
 
+void picture_keep(int32_t message) {
+  for (int i = 0; i < KEPT; i++) {
+    if (s_kept[i].message != message) {
+      prv_free(&s_kept[i]);
+    }
+  }
+  prv_forget_coming();
+}
+
 void picture_clear(void) {
   for (int i = 0; i < KEPT; i++) {
     prv_free(&s_kept[i]);
