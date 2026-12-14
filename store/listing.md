@@ -4,6 +4,7 @@ Everything the listing needs, see [Releasing](../README.md#releasing).
 
 | Field | Value |
 |---|---|
+| Page | https://apps.repebble.com/4ae79cecf1f54e4fb0d83558 |
 | Name | Wristrix |
 | Category | Notifications |
 | Website | https://github.com/gymnae/wristrix |

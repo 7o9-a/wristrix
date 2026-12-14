@@ -2,6 +2,8 @@
 
 **Matrix chats on your wrist, ready to answer.** For Pebble Time 2, Pebble Round 2 and Pebble 2 Duo.
 
+**[Get it in the Pebble appstore](https://apps.repebble.com/4ae79cecf1f54e4fb0d83558)**
+
 ![Wristrix on the three watches: a chat, a photo, the list of chats, and a chat on a dark background](store/screens.png)
 
 - **Answer in seconds.** Hold one button and speak. Or pick a quick reply, or react with an emoji.
@@ -81,15 +83,18 @@ Dex). Confirming by emoji is tested with Sable and Element Web.
 
 ## Set up your watch
 
-1. **Install the watch app:** open `https://pebble.example.org/get/wristrix.pbw` on your phone, with the address of your
-   bridge, and choose the Pebble app. This is the only step that needs a browser.
-2. **Sign in:** in the Pebble app, open the settings of Wristrix and tap **Sign in**. Use your Matrix account, tap **Confirm
+1. **Install the watch app** from the [Pebble appstore](https://apps.repebble.com/4ae79cecf1f54e4fb0d83558).
+   In the Pebble app, open the settings of Wristrix and enter the address of your bridge.
+2. **Sign in:** in the same settings, tap **Sign in**. Use your Matrix account, tap **Confirm
    in my Matrix app** and accept the request in an app where you are already signed in. Compare the emoji, or scan the QR
    code if your app can do that. Your recovery key works as well. The watch is then connected by itself.
 3. Android: also open the bridge's address in the browser, sign in, install the Android app from there and tap **Connect
    this phone**. Allow it to run in the background.
    iPhone: nothing to install, see [iPhone](#iphone).
 4. Tap **Send a test message**.
+
+Without the appstore: open `https://pebble.example.org/get/wristrix.pbw` on your phone, with the address of your bridge, and
+choose the Pebble app. That copy already knows the address.
 
 If your sign-in page doesn't work inside the Pebble app (some providers refuse that), open the bridge's address in the
 browser instead and type in the code that the watch shows.
@@ -205,10 +210,9 @@ same number: `git tag v0.3.0 && git push origin v0.3.0`. The signing key has to 
 **The Pebble appstore** gets the same `wristrix.pbw` as the GitHub release. Don't upload one that you got from a bridge: it
 has the address of that bridge in it.
 
-- The first time: sign in at [developer.repebble.com/dashboard](https://developer.repebble.com/dashboard), choose **New** and
-  upload the file. Texts and pictures are in [store/](store/listing.md). There is no review: once submitted, it is public,
-  unless you set it to **Unlisted**.
-- After that, for each release: upload the file there, or run this in `watch/` after `pebble login`:
+- For each release, upload the file at [developer.repebble.com/dashboard](https://developer.repebble.com/dashboard). There is
+  no review: it is public at once. Texts and pictures are in [store/](store/listing.md).
+- Or run this in `watch/` after `pebble login`:
   `pebble publish --non-interactive --is-published --pbw ../wristrix.pbw --release-notes "…"`
 
 Update the bridge before the watch app goes to the store: a new watch app may need something that older bridges don't have.

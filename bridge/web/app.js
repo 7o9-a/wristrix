@@ -14,6 +14,7 @@ const TEXT = {
 		yes_scanned: 'Yes, it worked', yes_emoji: 'Yes, they match', no_scanned: 'No', no_emoji: 'No, they’re different', cancel: 'Cancel', checked: 'Confirmed. Your chats are on their way.',
 		recovery_key: 'Recovery key', verify_hint: 'You got it when you first set up encryption. Some apps call it security key, and a passphrase works too. Lost it? You can make a new one in your Matrix app’s encryption or security settings. The key itself is not saved here.',
 		watch: 'Your watch', get_watch: 'Open Wristrix on your watch. It shows a 6-digit code.', get_watch_button: 'Install the watch app',
+		get_watch_store: 'Or get it in the Pebble appstore.', store_address: 'Then enter this address in the settings of Wristrix:',
 		in_app: 'Connecting your watch…', in_browser: 'Set this up in the browser',
 		code: 'Code on the watch', connect_watch: 'Connect watch',
 		phone: 'Your phone', android_text: 'The Android app opens new messages on your watch by itself, ready to reply.',
@@ -58,6 +59,7 @@ const TEXT = {
 		yes_scanned: 'Ja, hat geklappt', yes_emoji: 'Ja, sie sind gleich', no_scanned: 'Nein', no_emoji: 'Nein, sie sind anders', cancel: 'Abbrechen', checked: 'Bestätigt. Deine Chats werden geladen.',
 		recovery_key: 'Wiederherstellungsschlüssel', verify_hint: 'Du hast ihn beim Einrichten der Verschlüsselung bekommen. Manche Apps nennen ihn Sicherheitsschlüssel, eine Passphrase geht auch. Verloren? In den Verschlüsselungs- oder Sicherheitseinstellungen deiner Matrix-App kannst du einen neuen erstellen. Der Schlüssel selbst wird hier nicht gespeichert.',
 		watch: 'Deine Uhr', get_watch: 'Öffne Wristrix auf der Uhr. Sie zeigt einen 6-stelligen Code.', get_watch_button: 'Uhren-App installieren',
+		get_watch_store: 'Oder hol sie dir im Pebble-Appstore.', store_address: 'Gib dann in den Einstellungen von Wristrix diese Adresse ein:',
 		in_app: 'Deine Uhr wird verbunden …', in_browser: 'Im Browser einrichten',
 		code: 'Code auf der Uhr', connect_watch: 'Uhr verbinden',
 		phone: 'Dein Handy', android_text: 'Die Android-App öffnet neue Nachrichten von selbst auf der Uhr, bereit zum Antworten.',
@@ -175,6 +177,8 @@ async function refresh() {
 	devices('watches', 'watch');
 	devices('phones', 'android');
 	show('pbw', !pebble && me.files.includes('wristrix.pbw'));
+	show('store', !pebble);
+	$('store-address').textContent = `${t('store_address')} ${location.origin}`;
 	if (pebble && me.verified) connectWatch();
 	show('android', android);
 	show('apk', !pebble && me.files.includes('wristrix.apk'));
