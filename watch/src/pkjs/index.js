@@ -23,7 +23,7 @@ function request(method, url, token, body, callback) {
 
 var names = { emery: 'Pebble Time 2', gabbro: 'Pebble Round 2', flint: 'Pebble 2 Duo' };
 // Room for pictures next to or between the text, see chat_window.c
-var boxes = { emery: { w: 164, h: 150, colors: 16 }, gabbro: { w: 176, h: 136, colors: 16 }, flint: { w: 112, h: 100, colors: 2 } };
+var boxes = { emery: { w: 164, h: 150, colors: 16 }, gabbro: { w: 176, h: 132, colors: 16 }, flint: { w: 112, h: 100, colors: 2 } };
 var info = (Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo()) || {};
 var locale = String(info.language || (typeof navigator !== 'undefined' && navigator.language) || 'en');
 

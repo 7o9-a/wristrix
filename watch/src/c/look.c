@@ -252,38 +252,29 @@ int16_t look_row_height(bool sub, bool selected) {
 }
 
 // The dot for something unread, in front of a line of text. Returns where the text goes then.
-GRect look_draw_dot(GContext *ctx, GRect line, const char *text, GFont font, int16_t line_h, GColor dot) {
+GRect look_draw_dot(GContext *ctx, GRect line, int16_t line_h, GColor dot) {
   const int r = BIG && line_h >= 24 ? 5 : 4, room = 2 * r + 5;
-  int16_t x = line.origin.x + r;
-#if defined(PBL_ROUND)
-  line.origin.x += room / 2 + 1;
-  line.size.w -= room;
-  const GSize size = graphics_text_layout_get_content_size(text, font, line, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
-  x = line.origin.x + (line.size.w - size.w) / 2 - r - 4;
-#else
+  graphics_context_set_fill_color(ctx, dot);
+  graphics_fill_circle(ctx, GPoint(line.origin.x + r, line.origin.y + line_h * 5 / 8), r);
   line.origin.x += room;
   line.size.w -= room;
-#endif
-  graphics_context_set_fill_color(ctx, dot);
-  graphics_fill_circle(ctx, GPoint(x, line.origin.y + line_h * 5 / 8), r);
   return line;
 }
 
 void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const char *sub, GColor dot) {
   const Look *l = look();
   const bool two = sub && sub[0] && PBL_IF_ROUND_ELSE(menu_cell_layer_is_highlighted(cell), true);
-  const GTextAlignment align = PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft);
   const int16_t h = layer_get_bounds(cell).size.h;
   const int16_t y = (h - l->title_h - (two ? l->sub_h : 0)) / 2 - l->title_h / 8;
   GFont font = fonts_get_system_font(l->title);
   GRect line = prv_line(cell, y, l->title_h);
   if (!gcolor_equal(dot, GColorClear)) {
-    line = look_draw_dot(ctx, line, title, font, l->title_h, dot);
+    line = look_draw_dot(ctx, line, l->title_h, dot);
   }
-  graphics_draw_text(ctx, title, font, line, GTextOverflowModeTrailingEllipsis, align, NULL);
+  graphics_draw_text(ctx, title, font, line, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   if (two) {
     graphics_draw_text(ctx, sub, fonts_get_system_font(l->sub), prv_line(cell, y + l->title_h - 1, l->sub_h),
-                       GTextOverflowModeTrailingEllipsis, align, NULL);
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 }
 
@@ -297,7 +288,7 @@ void look_draw_header(GContext *ctx, const Layer *cell, const char *text) {
   graphics_fill_rect(ctx, layer_get_bounds(cell), 0, GCornerNone);
   graphics_context_set_text_color(ctx, colours()->on_soft);
   graphics_draw_text(ctx, text, fonts_get_system_font(BIG ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_14_BOLD), prv_line(cell, BIG ? -1 : -2, h),
-                     GTextOverflowModeTrailingEllipsis, PBL_IF_ROUND_ELSE(GTextAlignmentCenter, GTextAlignmentLeft), NULL);
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
 void look_colour_menu(MenuLayer *menu, Window *window) {
