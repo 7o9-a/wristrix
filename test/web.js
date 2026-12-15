@@ -133,7 +133,7 @@ const { mkdirSync } = require('node:fs');
   await settings.selectOption('#size', { label: 'Groß' });
   await settings.selectOption('#left', { label: 'Links' });
   await settings.waitForTimeout(300);
-  assert.equal(toWatch.at(-1).Flags, 6);
+  assert.equal(toWatch.at(-1).Flags, 6 + 256); // like the watch, at first
   await settings.selectOption('#colour', { label: 'Hellblau' });
   await settings.selectOption('#dark', { label: 'Dunkel' });
   await settings.waitForTimeout(300);

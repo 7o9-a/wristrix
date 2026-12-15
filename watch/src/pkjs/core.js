@@ -344,16 +344,20 @@ Core.prototype.size = function () {
 // Worn with the buttons on the left. Pebble.getActiveWatchInfo() does not tell.
 Core.prototype.left = function () { return this.storage.getItem('left') === '1'; };
 
-// The number of an accent colour, see look.c, and a dark background. The watch does not tell its own either.
+// The number of an accent colour, see look.c. The watch keeps its own from apps.
 Core.prototype.colour = function () {
   var colour = parseInt(this.storage.getItem('colour'), 10);
   return colour >= 0 && colour < COLOURS ? colour : 0;
 };
 
-Core.prototype.dark = function () { return this.storage.getItem('dark') === '1'; };
+// Background: 0 light, 1 dark, 2 like the watch (only it knows, since PebbleOS 4.45; before that light)
+Core.prototype.dark = function () {
+  var dark = this.storage.getItem('dark');
+  return dark === '1' ? 1 : dark === '0' ? 0 : 2;
+};
 
 Core.prototype.look = function () {
-  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) + (this.dark() ? 8 : 0) + 16 * this.colour() }], 'look');
+  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) + (this.dark() === 1 ? 8 : 0) + 16 * this.colour() + (this.dark() === 2 ? 256 : 0) }], 'look');
 };
 
 Core.prototype.find = function (said) {
@@ -399,7 +403,7 @@ Core.prototype.onPageMessage = function (m, respond) {
     this.look();
   }
   if (m && m.type === 'dark') {
-    this.storage.setItem('dark', m.dark ? '1' : '');
+    this.storage.setItem('dark', m.dark === 2 ? '' : m.dark ? '1' : '0');
     this.look();
   }
   respond({ server: this.hasServer() ? this.server() : '', linked: !!this.token(), code: this.pairing && this.pairing.code || '',

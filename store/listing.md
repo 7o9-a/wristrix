@@ -22,7 +22,7 @@ Hold one button and speak: your reply is sent. Or pick a quick reply, or react w
 • Photos, with zoom
 • Write to anyone by saying their name
 • What you read on the watch is read everywhere
-• In the accent colours of your watch, light or dark
+• In the accent colours of your watch, dark when the watch is
 • English and German
 
 Works with any Matrix homeserver, next to the Matrix app you already use.

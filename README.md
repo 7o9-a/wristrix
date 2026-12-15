@@ -10,7 +10,7 @@
 - **Whole conversations,** encrypted ones too, and photos you can zoom into.
 - **Write to anyone** by saying their name.
 - **Read once.** What you read on the watch is read everywhere.
-- **Looks like your watch.** Its accent colours, light or dark, for round and square displays.
+- **Looks like your watch.** Its accent colours, and dark when the watch is, for round and square displays.
 - **Yours.** Any Matrix homeserver, next to any Matrix app. No central server, no tracking, open source.
 
 Wristrix consists of a small server of your own (the *bridge*), a watch app, and an Android app. One bridge serves everyone
@@ -145,7 +145,8 @@ on the web page, you get an ordinary notification with replies and reactions.
 
 **Colours, text size and left-handed mode:** in the Pebble app, open the settings of Wristrix. The watch doesn't tell apps
 which accent colour it uses or that it is in left-handed mode, so choose there what is set on the watch. You can pick
-all its accent colours, and a light or dark background. Quick replies, reactions, language and whether favourites
+all its accent colours. The background follows the watch's dark mode (Settings → Themes), or choose light or dark
+there. Watches with software older than 4.45 don't tell apps about dark mode; there it stays light unless you choose dark. Quick replies, reactions, language and whether favourites
 come first are there too, under **Replies, reactions and account**.
 
 **Letters:** the watch only has Latin letters and most emoji. Cyrillic and Greek are spelled with Latin letters, and

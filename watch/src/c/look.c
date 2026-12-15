@@ -6,6 +6,8 @@
 #define KEY_LEFT 3
 #define KEY_DARK 4
 #define KEY_COLOUR 5
+#define KEY_LIKE_WATCH 6
+#define KEY_TRYING 7  // set while the system's dark mode is asked for the first time
 #define EDGE 6  // between text and the edge of a round screen
 
 // Bold wherever it fits: thin strokes are hard to read on these displays
@@ -22,7 +24,7 @@ static const Look s_looks[SIZE_COUNT] = {
 #endif
 };
 static uint8_t s_size = SIZE_MEDIUM;
-static bool s_left, s_dark;
+static bool s_left, s_dark, s_like_watch;
 static uint8_t s_colour;
 static Colours s_colours;
 
@@ -37,8 +39,7 @@ const Colours *colours(void) {
 #if defined(PBL_COLOR)
 // The accent colours of the system (Settings > Themes), after our own green. With each a lighter one that
 // goes with dark, and a darker one that can be read on white.
-// The system keeps the wearer's choice from apps: they get black. Dark mode it tells since 4.48, with
-// dark_mode_service_peek(), which the SDK does not have yet. Until then both are settings.
+// The system keeps the wearer's choice from apps: they get black. So that is a setting.
 static const uint8_t s_accents[][3] = {
   {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
   {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8},
@@ -54,8 +55,95 @@ static const uint8_t s_accents[][3] = {
 };
 #endif
 
+// --- the watch's dark mode ---
+
+// PebbleOS tells apps since 4.45 (dark_mode_service_peek), but SDK 4.44 doesn't have it yet. Its functions are
+// in the system's table of functions for apps, at a place that stays. The SDK's own trampolines lead to that
+// table: light_is_on() is "push; movw r1, #offset; b.w jump", and jump begins with "adr r3, table address".
+// Every step is checked; if one doesn't look as expected, the setting falls back to light. And should the
+// first question ever end the app, it is not asked again.
+// TODO: call dark_mode_service_peek() and _subscribe() directly once the SDK has them.
+#define SLOT_PEEK 2736
+#define SLOT_SUBSCRIBE 2740
+#define SLOT_LIGHT_IS_ON 2544
+
+typedef bool (*Peek)(void);
+typedef void (*Subscribe)(void (*handler)(bool is_dark));
+
+static const uint8_t *s_table;
+
+// The number that "mov.w r1, #n" or "movw r1, #n" puts into r1, or -1
+static int32_t prv_r1(uint16_t a, uint16_t b) {
+  if (((b >> 8) & 0xf) != 1 || (b & 0x8000)) {
+    return -1;
+  }
+  const uint32_t imm12 = ((a & 0x0400) >> 0) << 1 | ((b & 0x7000) >> 4) | (b & 0xff);  // i:imm3:imm8
+  if ((a & 0xfbf0) == 0xf240) {
+    return (int32_t)(((a & 0xf) << 12) | imm12);  // movw
+  }
+  if ((a & 0xfbef) != 0xf04f || (imm12 >> 10) == 0) {
+    return -1;  // not mov.w, or one of the repeated patterns, which our numbers never are
+  }
+  const uint32_t value = 0x80 | (imm12 & 0x7f), rotate = imm12 >> 7;
+  return (int32_t)((value >> rotate) | (value << (32 - rotate)));
+}
+
+static const uint8_t *prv_table(void) {
+#if defined(__arm__)
+  const WatchInfoVersion v = watch_info_get_firmware_version();
+  if (v.major < 4 || (v.major == 4 && v.minor < 45)) {
+    return NULL;
+  }
+  const uintptr_t shim = (uintptr_t)light_is_on & ~1u;
+  const uint16_t *h = (const uint16_t *)shim;
+  if (h[0] != 0xb40f || prv_r1(h[1], h[2]) != SLOT_LIGHT_IS_ON || (h[3] & 0xf800) != 0xf000 || (h[4] & 0xd000) != 0x9000) {
+    return NULL;  // not "push {r0-r3}; mov r1, #2544; b.w"
+  }
+  // b.w: S, J1, J2, imm10, imm11
+  const uint32_t s = (h[3] >> 10) & 1, j1 = (h[4] >> 13) & 1, j2 = (h[4] >> 11) & 1;
+  uint32_t offset = (s << 24) | ((!(j1 ^ s)) << 23) | ((!(j2 ^ s)) << 22) | ((uint32_t)(h[3] & 0x3ff) << 12) | ((uint32_t)(h[4] & 0x7ff) << 1);
+  if (s) {
+    offset |= 0xfe000000u;
+  }
+  const uintptr_t jump = shim + 6 + 4 + offset;
+  const uint16_t adr = *(const uint16_t *)jump;
+  if ((adr & 0xff00) != 0xa300) {
+    return NULL;  // not "adr r3, …"
+  }
+  const uintptr_t pointer = ((jump + 4) & ~3u) + (adr & 0xff) * 4;
+  const uintptr_t table = *(const uint32_t *)pointer;
+  if (table == 0xa8a8a8a8 || (table & 3)) {
+    return NULL;
+  }
+  // The system's own light_is_on must be where our trampoline goes
+  const uintptr_t known = *(const uint32_t *)(table + SLOT_LIGHT_IS_ON), peek = *(const uint32_t *)(table + SLOT_PEEK),
+                  subscribe = *(const uint32_t *)(table + SLOT_SUBSCRIBE);
+  const uintptr_t near = 0x400000;
+  if (!(known & 1) || !(peek & 1) || !(subscribe & 1) || peek - known + near > 2 * near || subscribe - known + near > 2 * near) {
+    return NULL;
+  }
+  return (const uint8_t *)table;
+#else
+  return NULL;
+#endif
+}
+
+static bool __attribute__((unused)) prv_watch_dark(void) {
+  return s_table && ((Peek)(*(const uint32_t *)(s_table + SLOT_PEEK)))();
+}
+
+static void prv_mix(void);
+
+static void prv_watch_changed(bool is_dark) {
+  if (s_like_watch) {
+    prv_mix();
+    on_look();
+  }
+}
+
 static void prv_mix(void) {
 #if defined(PBL_COLOR)
+  const bool night = s_like_watch ? prv_watch_dark() : s_dark;
   if (s_colour >= ARRAY_LENGTH(s_accents)) {
     s_colour = 0;
   }
@@ -63,10 +151,10 @@ static void prv_mix(void) {
                dark = (GColor){.argb = s_accents[s_colour][2]};
   s_colours = (Colours){
     .accent = accent, .on_accent = s_colour ? gcolor_legible_over(accent) : GColorWhite,
-    .back = s_dark ? GColorBlack : GColorWhite, .text = s_dark ? GColorWhite : GColorBlack,
-    .soft = s_dark ? dark : light, .on_soft = s_dark ? GColorWhite : dark,
-    .mark = s_dark || !s_colour ? accent : dark,
-    .name = s_dark ? light : dark, .grey = s_dark ? GColorLightGray : GColorDarkGray, .line = s_dark ? GColorDarkGray : GColorLightGray,
+    .back = night ? GColorBlack : GColorWhite, .text = night ? GColorWhite : GColorBlack,
+    .soft = night ? dark : light, .on_soft = night ? GColorWhite : dark,
+    .mark = night || !s_colour ? accent : dark,
+    .name = night ? light : dark, .grey = night ? GColorLightGray : GColorDarkGray, .line = night ? GColorDarkGray : GColorLightGray,
   };
 #else
   s_colours = (Colours){.accent = GColorBlack, .on_accent = GColorWhite, .back = GColorWhite, .text = GColorBlack, .soft = GColorWhite,
@@ -81,20 +169,35 @@ void look_load(void) {
   s_left = persist_read_bool(KEY_LEFT);
   s_dark = persist_read_bool(KEY_DARK);
   s_colour = persist_read_int(KEY_COLOUR);
+  s_like_watch = persist_exists(KEY_LIKE_WATCH) ? persist_read_bool(KEY_LIKE_WATCH) : !persist_exists(KEY_DARK);
+  s_table = persist_read_int(KEY_TRYING) == 1 ? NULL : prv_table();
+  if (s_table) {
+    const bool first = !persist_exists(KEY_TRYING);
+    if (first) {
+      persist_write_int(KEY_TRYING, 1);
+    }
+    prv_watch_dark();
+    ((Subscribe)(*(const uint32_t *)(s_table + SLOT_SUBSCRIBE)))(prv_watch_changed);
+    if (first) {
+      persist_write_int(KEY_TRYING, 2);  // it worked
+    }
+  }
   prv_mix();
 }
 
 bool look_set(int flags) {
   const int size = flags & 3;
-  const bool left = flags & LOOK_LEFT, dark = flags & LOOK_DARK;
-  const uint8_t colour = flags / LOOK_COLOUR;
-  if (size >= SIZE_COUNT || (size == s_size && left == s_left && dark == s_dark && colour == s_colour)) {
+  const bool left = flags & LOOK_LEFT, dark = flags & LOOK_DARK, like_watch = flags & LOOK_LIKE_WATCH;
+  const uint8_t colour = (flags / LOOK_COLOUR) % 16;
+  if (size >= SIZE_COUNT || (size == s_size && left == s_left && dark == s_dark && colour == s_colour && like_watch == s_like_watch)) {
     return false;
   }
   s_size = size;
   s_left = left;
   s_dark = dark;
   s_colour = colour;
+  s_like_watch = like_watch;
+  persist_write_bool(KEY_LIKE_WATCH, like_watch);
   persist_write_int(KEY_SIZE, size);
   persist_write_bool(KEY_LEFT, left);
   persist_write_bool(KEY_DARK, dark);

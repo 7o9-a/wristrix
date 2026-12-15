@@ -141,14 +141,20 @@ test('finds people, answers one message and passes on the text size', async () =
   assert.equal(t.page({ type: 'get' }).size, 1);
   assert.equal(t.page({ type: 'size', size: 2 }).size, 2);
   await t.settle();
-  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 2 });
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 2 + 256 });
   assert.equal(t.page({ type: 'left', left: true }).left, true);
   await t.settle();
-  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 });
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 256 });
   assert.equal(t.page({ type: 'colour', colour: 6 }).colour, 6);
-  assert.equal(t.page({ type: 'dark', dark: true }).dark, true);
+  assert.equal(t.page({ type: 'dark', dark: 1 }).dark, 1);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 8 + 6 * 16 });
+  assert.equal(t.page({ type: 'dark', dark: 0 }).dark, 0);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 6 * 16 });
+  assert.equal(t.page({ type: 'dark', dark: 2 }).dark, 2);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 6 * 16 + 256 });
 });
 
 test('marks favourites and leaves out what does not fit on a small watch', () => {

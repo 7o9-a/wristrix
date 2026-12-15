@@ -25,7 +25,7 @@ typedef enum {  // phone -> watch
   TYPE_REACTIONS = 7,  // records: emoji
   TYPE_SENT = 8,       // Op, Flags: 1 = sent
   TYPE_FOUND = 9,      // records: id, name, detail. Flags: 1 = the search failed
-  TYPE_LOOK = 10,      // Flags: text size, LOOK_LEFT, LOOK_DARK and the colour
+  TYPE_LOOK = 10,      // Flags: text size, LOOK_LEFT, LOOK_DARK, the colour and LOOK_LIKE_WATCH
   TYPE_PICTURE = 11,   // Id: message, Op: size, Index and Count in bytes, Data. Count 0: it can't be shown
   TYPE_HOLD = 12,      // the settings are open on the phone, which needs the app running
   TYPE_READ = 13,      // the last CMD_READ has been dealt with
@@ -124,6 +124,7 @@ void look_load(void);
 #define LOOK_LEFT 4         // added to the size: the watch is worn with the buttons on the left
 #define LOOK_DARK 8
 #define LOOK_COLOUR 16      // times the number of the colour
+#define LOOK_LIKE_WATCH 256  // dark when the watch is: LOOK_DARK is ignored
 typedef struct {
   GColor accent, on_accent;   // bars, buttons and the selected row
   GColor back, text;          // messages
