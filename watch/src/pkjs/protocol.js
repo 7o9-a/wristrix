@@ -111,7 +111,7 @@ function encodeChat(chat, incoming, limit, box) {
       var text = clean(m.picture && box ? m.picture.caption : m.text, true);
       if (m.reactions) text += (text ? ' ' : '') + '[' + clean(m.reactions) + ']';
       var size = m.picture && box ? pictureSize(m.picture, box) : { w: 0, h: 0 };
-      return [m.id, m.own ? Flag.OWN : 0, Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
+      return [m.id, (m.own ? Flag.OWN : 0) | (m.unread ? Flag.UNREAD : 0), Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
         truncateUtf8(text, TEXT_LEN - 1), size.w, size.h];
     })));
 }

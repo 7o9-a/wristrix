@@ -45,6 +45,7 @@ type Chat struct {
 type Message struct {
 	ID        int64    `json:"id"`
 	Own       bool     `json:"own"`
+	Unread    bool     `json:"unread,omitempty"`
 	Sender    string   `json:"sender"`
 	Text      string   `json:"text"`
 	At        int64    `json:"at"`

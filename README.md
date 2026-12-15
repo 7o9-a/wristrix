@@ -136,6 +136,9 @@ A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a to
 message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
 screen. In the reply menu, too, a double tap chooses.
 
+A dot marks unread messages, in the list of chats and inside a chat. In an open chat the dots stay, so that you can see what
+is new; they are gone the next time you open it.
+
 Messages you have seen on the watch count as read in your other Matrix apps too. If a message opened the app, that happens
 once you press a button or touch the screen, so nothing is marked as read while the watch is on the table.
 

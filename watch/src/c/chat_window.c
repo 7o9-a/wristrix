@@ -506,6 +506,9 @@ static void prv_draw_message(GContext *ctx, int i) {
   graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->grey : colours()->name,
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
+  if (m->flags & FLAG_UNREAD) {
+    box = look_draw_dot(ctx, box, line, font, look()->small_h, PBL_IF_COLOR_ELSE(GColorRed, selected ? GColorWhite : GColorBlack));
+  }
   graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
   if (m->pic_h) {
     prv_draw_picture(ctx, m, y + head + 3);

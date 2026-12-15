@@ -137,6 +137,7 @@ bool look_set(int flags);  // returns true if it changed
 bool look_left(void);
 // One or two lines in a menu row. On a round screen each is as wide as the screen is at that height.
 void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const char *sub, GColor dot);
+GRect look_draw_dot(GContext *ctx, GRect line, const char *text, GFont font, int16_t line_h, GColor dot);
 int16_t look_row_height(bool sub, bool selected);
 void look_draw_header(GContext *ctx, const Layer *cell, const char *text);
 int16_t look_header_height(void);

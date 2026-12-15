@@ -251,6 +251,24 @@ int16_t look_row_height(bool sub, bool selected) {
   return l->title_h + (sub && PBL_IF_ROUND_ELSE(selected, true) ? l->sub_h : 0) + PBL_IF_ROUND_ELSE(selected ? 18 : 10, 6);
 }
 
+// The dot for something unread, in front of a line of text. Returns where the text goes then.
+GRect look_draw_dot(GContext *ctx, GRect line, const char *text, GFont font, int16_t line_h, GColor dot) {
+  const int r = BIG && line_h >= 24 ? 5 : 4, room = 2 * r + 5;
+  int16_t x = line.origin.x + r;
+#if defined(PBL_ROUND)
+  line.origin.x += room / 2 + 1;
+  line.size.w -= room;
+  const GSize size = graphics_text_layout_get_content_size(text, font, line, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter);
+  x = line.origin.x + (line.size.w - size.w) / 2 - r - 4;
+#else
+  line.origin.x += room;
+  line.size.w -= room;
+#endif
+  graphics_context_set_fill_color(ctx, dot);
+  graphics_fill_circle(ctx, GPoint(x, line.origin.y + line_h * 5 / 8), r);
+  return line;
+}
+
 void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const char *sub, GColor dot) {
   const Look *l = look();
   const bool two = sub && sub[0] && PBL_IF_ROUND_ELSE(menu_cell_layer_is_highlighted(cell), true);
@@ -260,19 +278,7 @@ void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const ch
   GFont font = fonts_get_system_font(l->title);
   GRect line = prv_line(cell, y, l->title_h);
   if (!gcolor_equal(dot, GColorClear)) {
-    const int r = BIG ? 5 : 4, room = 2 * r + 5;
-    int16_t x = line.origin.x + r;
-#if defined(PBL_ROUND)
-    line.origin.x += room / 2 + 1;
-    line.size.w -= room;
-    const GSize size = graphics_text_layout_get_content_size(title, font, line, GTextOverflowModeTrailingEllipsis, align);
-    x = line.origin.x + (line.size.w - size.w) / 2 - r - 4;
-#else
-    line.origin.x += room;
-    line.size.w -= room;
-#endif
-    graphics_context_set_fill_color(ctx, dot);
-    graphics_fill_circle(ctx, GPoint(x, y + l->title_h * 5 / 8), r);
+    line = look_draw_dot(ctx, line, title, font, l->title_h, dot);
   }
   graphics_draw_text(ctx, title, font, line, GTextOverflowModeTrailingEllipsis, align, NULL);
   if (two) {

@@ -623,7 +623,10 @@ func (b *Bridge) routes() http.Handler {
 			if e != nil {
 				return e
 			}
-			err = a.markRead(r.Context(), room, in.Msg)
+			// The Pebble app may hang up as soon as the watch app closes. The homeserver has to know anyway.
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
+			defer cancel()
+			err = a.markRead(ctx, room, in.Msg)
 		}
 		if err == nil {
 			reply(w, map[string]bool{"ok": true})
@@ -825,7 +828,12 @@ func (a *Account) chatView(ctx context.Context, handle int64, roomID id.RoomID) 
 	if err != nil {
 		return nil, err
 	}
-	return &ChatView{ID: handle, Name: roomName(room, s.Lang), DM: isDM(room), Unread: room.UnreadMessages > 0, Messages: msgs, Quick: s.Quick, Reactions: s.Reactions}, nil
+	// The unread ones are the newest, and all came after the last one of one's own
+	for i, left := len(msgs)-1, room.UnreadMessages; i >= 0 && left > 0 && !msgs[i].Own; i, left = i-1, left-1 {
+		msgs[i].Unread = true
+	}
+	unread := room.UnreadMessages > 0 || room.MarkedUnread != nil && *room.MarkedUnread // by hand, in another app
+	return &ChatView{ID: handle, Name: roomName(room, s.Lang), DM: isDM(room), Unread: unread, Messages: msgs, Quick: s.Quick, Reactions: s.Reactions}, nil
 }
 
 // How long after a notification the watchapp still opens straight on that chat.

@@ -181,10 +181,16 @@ test('remembers what was read until the bridge knows', async () => {
 });
 
 test('sends only what changed', async () => {
-  const t = setup({ 'GET open': [200, { lang: 'en', focus: chat, chats: [] }], 'GET chats/7': () => [200, chat], 'GET chats': [200, { chats: [] }] }, { token: 'tok' });
+  let now = Object.assign({}, chat, { unread: true, messages: [Object.assign({}, chat.messages[0], { unread: true })] });
+  const t = setup({ 'GET open': [200, { lang: 'en', focus: now, chats: [] }], 'GET chats/7': () => [200, now], 'GET chats': [200, { chats: [] }] }, { token: 'tok' });
   t.core.open();
   await t.settle();
+  assert.equal(t.sent.find(m => m.Type === P.Type.MESSAGES).Text.split('\x1f')[1], String(P.Flag.UNREAD));
   const before = t.sent.length;
+  t.core.onLive({ type: 'chat', chat: 7 });
+  await t.settle(); t.runTimers(); await t.settle();
+  assert.equal(t.sent.length, before);
+  now = Object.assign({}, chat, { unread: false, messages: [Object.assign({}, chat.messages[0], { unread: false })] });  // read meanwhile
   t.core.onLive({ type: 'chat', chat: 7 });
   await t.settle(); t.runTimers(); await t.settle();
   assert.equal(t.sent.length, before);

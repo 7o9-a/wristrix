@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -565,11 +566,45 @@ func TestBridge(t *testing.T) {
 		page.ok("GET", chat, token, nil, &view)
 		return view.Unread
 	})
-	page.ok("POST", chat+"/read", token, map[string]int64{"msg": unseen}, nil)
+	if n := len(view.Messages); !view.Messages[n-1].Unread || view.Messages[n-2].Unread {
+		t.Errorf("the wrong messages are unread: %+v", view.Messages[n-2:])
+	}
+	// The Pebble app hangs up as soon as the watch app closes
+	gone, hangUp := context.WithCancel(t.Context())
+	hangUp()
+	req := httptest.NewRequestWithContext(gone, "POST", chat+"/read", strings.NewReader(fmt.Sprintf(`{"msg":%d}`, unseen)))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	tb.routes().ServeHTTP(httptest.NewRecorder(), req)
 	until(t, "everything is read on the phone", left(0))
 	until(t, "everything is read on the watch", func() bool {
+		view = ChatView{}
 		page.ok("GET", chat, token, nil, &view)
 		return !view.Unread
+	})
+	if slices.ContainsFunc(view.Messages, func(m Message) bool { return m.Unread }) {
+		t.Errorf("there are unread messages in a chat that was read: %+v", view.Messages)
+	}
+
+	// What the watch could only report late must not make newer messages unread again
+	page.ok("POST", chat+"/read", token, map[string]int64{"msg": seen}, nil)
+	time.Sleep(2 * time.Second)
+	if !left(0)() {
+		t.Error("an old read status made messages unread again")
+	}
+
+	// A chat marked as unread by hand
+	if err := annaPhone.Client.SetRoomAccountData(t.Context(), room, event.AccountDataMarkedUnread.Type, &event.MarkedUnreadEventContent{Unread: true}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the watch knows the mark", func() bool {
+		page.ok("GET", chat, token, nil, &view)
+		return view.Unread
+	})
+	page.ok("POST", chat+"/read", token, map[string]int64{"msg": unseen}, nil)
+	until(t, "the mark is gone on the phone", func() bool {
+		r, _ := annaPhone.DB.Room.Get(t.Context(), room)
+		return r != nil && r.MarkedUnread != nil && !*r.MarkedUnread
 	})
 
 	// An encrypted photo

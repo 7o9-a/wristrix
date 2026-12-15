@@ -159,7 +159,9 @@ Core.prototype.showChat = function (chat, incoming, again) {
   this.current = chat.id;
   this.update(P.encodeOptions(P.Type.QUICK, chat.quick), 'quick');
   this.update(P.encodeOptions(P.Type.REACTIONS, chat.reactions), 'reactions');
-  var messages = P.encodeChat(chat, incoming, this.messages, this.box), content = JSON.stringify([chat.id, messages.slice(1)]);
+  var messages = P.encodeChat(chat, incoming, this.messages, this.box);
+  // That messages have been read is no reason to send them all again: their dots stay until something else changes
+  var content = JSON.stringify([chat.id, chat.messages], function (key, value) { return key === 'unread' ? undefined : value; });
   if (again && this.sent.chat === content) return;
   this.sent.chat = content;
   this.queue.push(messages, 'chat');
