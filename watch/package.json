@@ -127,6 +127,15 @@
           "name": "IMAGE_MENU_ICON",
           "file": "images/menu_icon.png",
           "menuIcon": true
+        },
+        {
+          "type": "raw",
+          "name": "KB_WORDS",
+          "file": "data/kb_words.bin",
+          "targetPlatforms": [
+            "emery",
+            "gabbro"
+          ]
         }
       ]
     }

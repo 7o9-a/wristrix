@@ -43,7 +43,7 @@ static const char *const s_strings[2][S_COUNT] = {
     [S_SENT] = "Sent", [S_NOT_SENT] = "Not sent\nSelect: try again", [S_NO_CHATS] = "No chats yet",
     [S_EMPTY] = "No messages", [S_FAVOURITES] = "Favourites", [S_RECENT] = "Recent", [S_NEW] = "New message",
     [S_WHO] = "Say a name", [S_SEARCHING] = "Searching…", [S_NOBODY] = "Nobody found\nSelect: try again", [S_CHOOSE] = "To whom?",
-    [S_SPEAK] = "Speak", [S_QUICK] = "Quick reply", [S_ANSWER] = "Answer this", [S_START] = "Select: speak your message",
+    [S_SPEAK] = "Speak", [S_TYPE] = "Type", [S_SEND] = "Send", [S_QUICK] = "Quick reply", [S_ANSWER] = "Answer this", [S_START] = "Select: speak your message",
     [S_PHOTO] = "Photo", [S_VIEW] = "View photo", [S_NO_PICTURE] = "Can’t show this photo", [S_SETUP] = "To get started, open the settings of Wristrix in the Pebble app",
   },
   {
@@ -52,7 +52,7 @@ static const char *const s_strings[2][S_COUNT] = {
     [S_SENT] = "Gesendet", [S_NOT_SENT] = "Nicht gesendet\nMitte: nochmal", [S_NO_CHATS] = "Noch keine Chats",
     [S_EMPTY] = "Keine Nachrichten", [S_FAVOURITES] = "Favoriten", [S_RECENT] = "Zuletzt", [S_NEW] = "Neue Nachricht",
     [S_WHO] = "Namen sagen", [S_SEARCHING] = "Sucht…", [S_NOBODY] = "Niemand gefunden\nMitte: nochmal", [S_CHOOSE] = "An wen?",
-    [S_SPEAK] = "Sprechen", [S_QUICK] = "Schnellantwort", [S_ANSWER] = "Darauf antworten", [S_START] = "Mitte: Nachricht sprechen",
+    [S_SPEAK] = "Sprechen", [S_TYPE] = "Tippen", [S_SEND] = "Los", [S_QUICK] = "Schnellantwort", [S_ANSWER] = "Darauf antworten", [S_START] = "Mitte: Nachricht sprechen",
     [S_PHOTO] = "Foto", [S_VIEW] = "Foto ansehen", [S_NO_PICTURE] = "Foto geht hier nicht", [S_SETUP] = "Zum Einrichten öffne in der Pebble-App die Einstellungen von Wristrix",
   },
 };
@@ -63,6 +63,10 @@ const char *str(StringId id) {
 
 void set_lang(int lang) {
   s_lang = lang == 1;
+}
+
+bool german(void) {
+  return s_lang == 1;
 }
 
 // --- chat list kept on the watch, so the app never starts empty ---

@@ -68,7 +68,7 @@ void options_window_push(const Options *options, void (*picked)(const char *text
 
 // --- one message ---
 
-enum { ROW_PHOTO = -1, ROW_SPEAK, ROW_QUICK, ROW_REACTIONS };  // the first one only if there is a photo
+enum { ROW_PHOTO, ROW_SPEAK, ROW_TYPE, ROW_QUICK, ROW_REACTIONS };  // a photo and typing only where they can be
 
 static int32_t s_chat, s_message;
 static bool s_newest;
@@ -76,16 +76,17 @@ static uint8_t s_pic_w, s_pic_h;
 static Options s_reactions;
 
 static int prv_action(int row) {
-  return s_pic_h ? row - 1 : row;
+  row += s_pic_h ? 0 : 1;
+  return row >= ROW_TYPE && !reply_can_type() ? row + 1 : row;
 }
 
 static uint16_t prv_action_rows(MenuLayer *menu, uint16_t section, void *context) {
-  return (s_pic_h ? 1 : 0) + ROW_REACTIONS + s_reactions.count;
+  return ROW_REACTIONS + s_reactions.count - (s_pic_h ? 0 : 1) - (reply_can_type() ? 0 : 1);
 }
 
 static void prv_action_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *context) {
   const int row = prv_action(index->row);
-  const char *text = row == ROW_PHOTO ? str(S_VIEW) : row == ROW_SPEAK ? str(s_newest ? S_SPEAK : S_ANSWER) : row == ROW_QUICK ? str(S_QUICK)
+  const char *text = row == ROW_PHOTO ? str(S_VIEW) : row == ROW_SPEAK ? str(s_newest ? S_SPEAK : S_ANSWER) : row == ROW_TYPE ? str(S_TYPE) : row == ROW_QUICK ? str(S_QUICK)
                                                                                                      : s_reactions.items[row - ROW_REACTIONS];
   look_draw_row(ctx, cell, text, NULL, GColorClear);
 }
@@ -116,6 +117,8 @@ static void prv_action_select(MenuLayer *menu, MenuIndex *index, void *context) 
     photo_window_push(s_chat, s_message, s_pic_w, s_pic_h);
   } else if (row == ROW_SPEAK) {
     reply_dictate(s_chat, prv_answer_to());
+  } else if (row == ROW_TYPE) {
+    reply_type(s_chat, prv_answer_to());
   } else if (row == ROW_QUICK) {
     options_window_push(&g_model.quick, prv_quick_picked);
   } else {

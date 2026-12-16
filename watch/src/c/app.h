@@ -10,7 +10,7 @@
 #define DETAIL_LEN 64
 #define MAX_CHATS 30     // favourites and the 20 most recent
 #define MAX_MESSAGES PBL_IF_COLOR_ELSE(20, 12)  // the watches with colour have twice the memory, see index.js
-#define TEXTS_LEN PBL_IF_COLOR_ELSE(MAX_MESSAGES * TEXT_LEN, 4800)  // all texts of a chat, see protocol.js
+#define TEXTS_LEN PBL_IF_COLOR_ELSE(7000, 4800)  // all texts of a chat, see protocol.js
 #define MAX_FOUND 8
 #define MAX_OPTIONS 10
 
@@ -112,10 +112,11 @@ void cache_save(void);
 
 typedef enum {
   S_LOADING, S_NO_PHONE, S_OFFLINE, S_SIGNED_OUT, S_PAIR, S_YOU, S_SENDING, S_SENT, S_NOT_SENT, S_NO_CHATS,
-  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_QUICK, S_ANSWER, S_START, S_PHOTO, S_VIEW, S_NO_PICTURE, S_SETUP, S_COUNT
+  S_EMPTY, S_FAVOURITES, S_RECENT, S_NEW, S_WHO, S_SEARCHING, S_NOBODY, S_CHOOSE, S_SPEAK, S_TYPE, S_SEND, S_QUICK, S_ANSWER, S_START, S_PHOTO, S_VIEW, S_NO_PICTURE, S_SETUP, S_COUNT
 } StringId;
 const char *str(StringId id);
 void set_lang(int lang);  // 0 = English, 1 = German
+bool german(void);
 
 // --- look.c: text sizes, colours, and fitting things to a round screen ---
 typedef enum { SIZE_SMALL, SIZE_MEDIUM, SIZE_LARGE, SIZE_COUNT } TextSize;
@@ -147,6 +148,7 @@ GRect look_draw_dot(GContext *ctx, GRect line, int16_t line_h, GColor dot);
 int16_t look_row_height(bool sub, bool selected);
 void look_draw_header(GContext *ctx, const Layer *cell, const char *text);
 int16_t look_header_height(void);
+GColor look_dark_accent(void);  // white can be read on it
 void look_setup_menu(MenuLayer *menu, Window *window);
 void look_colour_menu(MenuLayer *menu, Window *window);
 int16_t round_inset(int16_t top, int16_t bottom);  // how far the edge of the screen reaches in, in screen coordinates
@@ -238,4 +240,8 @@ void reply_react(int32_t chat, int32_t message, const char *emoji);
 void reply_done(int32_t op, bool ok);
 void reply_unreachable(void);
 bool reply_dictating(void);
+// With the keyboard on the screen, on watches with a touchscreen
+bool reply_can_type(void);
+void reply_type(int32_t chat, int32_t answer_to);
+bool reply_typing_forgotten(void);  // it is open, but nobody has typed for minutes
 void reply_deinit(void);

@@ -15,7 +15,8 @@ var OPTION_LEN = 64;
 var DETAIL_LEN = 64;
 var MAX_CHATS = 30;
 var MAX_MESSAGES = 20;  // 12 on the Pebble 2 Duo
-var SMALL_TEXTS_LEN = 4800;  // what that one has for all texts of a chat, with a terminating zero each
+var TEXTS_LEN = 7000;  // all texts of a chat, with a terminating zero each
+var SMALL_TEXTS_LEN = 4800;  // on the Pebble 2 Duo
 var MAX_FOUND = 8;
 var MAX_OPTIONS = 10;
 var CHUNK_BYTES = 900;
@@ -115,7 +116,6 @@ function pictureSize(picture, box) {
 
 function encodeChat(chat, incoming, limit, box) {
   var flags = (chat.dm ? Flag.DM : 0) | (incoming ? Flag.INCOMING : 0) | (chat.unread ? Flag.UNREAD : 0);
-  var small = limit && limit < MAX_MESSAGES;
   var records = chat.messages.slice(-(limit || MAX_MESSAGES)).map(function (m) {
     // Text with formatting has marks in it, see src/c/rich.c. For a picture it is the caption.
     var text = m.rich && (!m.picture || box) ? clean(m.rich, true, true) : clean(m.picture && box ? m.picture.caption : m.text, true);
@@ -124,11 +124,11 @@ function encodeChat(chat, incoming, limit, box) {
     return [m.id, (m.own ? Flag.OWN : 0) | (m.unread ? Flag.UNREAD : 0), Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
       truncateUtf8(text, TEXT_LEN - 1), size.w, size.h];
   });
-  // The small watch has less room. If it isn't enough, the oldest ones stay away.
-  var room = SMALL_TEXTS_LEN, first = records.length;
-  while (small && first > 0 && (room -= utf8Length(records[first - 1][4]) + 1) >= 0) first--;
+  // If the watch hasn't enough room for the texts, the oldest ones stay away
+  var room = limit && limit < MAX_MESSAGES ? SMALL_TEXTS_LEN : TEXTS_LEN, first = records.length;
+  while (first > 0 && (room -= utf8Length(records[first - 1][4]) + 1) >= 0) first--;
   return [{ Type: Type.CHAT, Id: chat.id, Flags: flags, Text: truncateUtf8(clean(chat.name), NAME_LEN - 1) }].concat(
-    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, small ? records.slice(first) : records));
+    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, records.slice(first)));
 }
 
 // bytes: array of numbers. Without any, the watch knows that there is nothing to show.

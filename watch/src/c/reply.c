@@ -1,4 +1,5 @@
 #include "app.h"
+#include "keyboard/pebble-keyboard.h"
 
 // Sending a reply: dictation, then "Sending…" until the bridge has it, then "Sent"
 
@@ -143,6 +144,75 @@ void reply_dictate(int32_t chat, int32_t answer_to) {
     s_dictating = dictation_session_start(s_dictation) == DictationSessionStatusSuccess;
   }
 }
+
+// --- typing ---
+
+#if defined(PBL_TOUCH)
+#define FORGOTTEN_S (5 * 60)
+
+static Window *s_keyboard;
+static int32_t s_typed_chat = -1, s_typed_answer_to;
+static time_t s_typed_at;
+static char *s_typed;  // Back keeps what is there, until the next time in the same chat
+
+static void prv_typed(const char *text, void *context) {
+  activity();
+  s_typed_at = time(NULL);
+  free(s_typed);
+  s_typed = text[0] ? malloc(strlen(text) + 1) : NULL;
+  if (s_typed) {
+    strcpy(s_typed, text);
+  }
+}
+
+static bool prv_typed_all(const char *text, void *context) {
+  s_keyboard = NULL;
+  prv_start(s_typed_chat, s_typed_answer_to, false, text);
+  free(s_typed);
+  s_typed = NULL;
+  return true;
+}
+
+static void prv_stopped_typing(void *context) {
+  s_keyboard = NULL;
+}
+
+bool reply_can_type(void) {
+  return keyboard_is_supported();
+}
+
+void reply_type(int32_t chat, int32_t answer_to) {
+  if (s_keyboard) {
+    return;
+  }
+  if (chat != s_typed_chat) {
+    free(s_typed);
+    s_typed = NULL;
+  }
+  s_typed_chat = chat;
+  s_typed_answer_to = answer_to;
+  s_typed_at = time(NULL);
+  rich_forget();
+  s_keyboard = keyboard_window_push(&(KeyboardConfig){
+    .initial_text = s_typed, .placeholder = german() ? "Nachricht…" : "Message…", .send_label = str(S_SEND), .accent = look_dark_accent(),
+    .german = german(), .on_submit = prv_typed_all, .on_cancel = prv_stopped_typing, .on_change = prv_typed});
+}
+
+bool reply_typing_forgotten(void) {
+  return s_keyboard && time(NULL) - s_typed_at >= FORGOTTEN_S;
+}
+#else
+bool reply_can_type(void) {
+  return false;
+}
+
+void reply_type(int32_t chat, int32_t answer_to) {
+}
+
+bool reply_typing_forgotten(void) {
+  return false;
+}
+#endif
 
 void reply_done(int32_t op, bool ok) {
   if (op == s_reply.op && s_window && s_state != SENT) {

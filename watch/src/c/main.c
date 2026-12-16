@@ -47,7 +47,7 @@ void on_read(void) {
 
 static void prv_idle(void *data) {
   s_idle = NULL;
-  if (!prv_busy() || photo_window_open()) {
+  if (!prv_busy() || photo_window_open() || reply_typing_forgotten()) {
     leave();
   } else {
     s_idle = app_timer_register(IDLE_MS, prv_idle, NULL);  // busy replying

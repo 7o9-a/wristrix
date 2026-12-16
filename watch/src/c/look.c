@@ -55,6 +55,10 @@ static const uint8_t s_accents[][3] = {
 };
 #endif
 
+GColor look_dark_accent(void) {
+  return PBL_IF_COLOR_ELSE(((GColor){.argb = s_accents[s_colour][2]}), GColorBlack);
+}
+
 // --- the watch's dark mode ---
 
 // PebbleOS tells apps since 4.45 (dark_mode_service_peek), but SDK 4.44 doesn't have it yet. Its functions are

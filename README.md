@@ -127,14 +127,17 @@ The watch feels only one finger, so there is no pinching.
 
 | Button | |
 |---|---|
-| Select | Reply menu: speak, quick replies, reactions. Press again to speak |
+| Select | Reply menu: speak, type, quick replies, reactions. Press again to speak |
 | Select, held | Speak right away |
 | Up | Older messages |
 | Down | Newer messages, after the newest back to the list of chats |
 
-A chat shows its last 20 messages (up to 12 on the Pebble 2 Duo). On a watch with a touchscreen you can also double-tap a
+A chat shows up to 20 of its last messages (12 on the Pebble 2 Duo), fewer if they are very long. On a watch with a touchscreen you can also double-tap a
 message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
 screen. In the reply menu, too, a double tap chooses.
+
+Watches with a touchscreen have a keyboard (*Type* in the reply menu). In English it suggests and corrects words, and you can
+swipe from letter to letter. In German it has umlauts on the 123 page, but no suggestions. Back keeps what you have typed.
 
 A dot marks unread messages, in the list of chats and inside a chat. In an open chat the dots stay, so that you can see what
 is new; they are gone the next time you open it. On the Pebble Round 2 your own messages have a band along the edge of the screen.
@@ -223,4 +226,6 @@ has the address of that bridge in it.
 
 Update the bridge before the watch app goes to the store: a new watch app may need something that older bridges don't have.
 
-Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is.
+Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is. The keyboard is [pebble-keyboard](https://github.com/TomBolger/pebble-keyboard)
+by Tom Bolger (Apache-2.0), with a word list from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer et al.
+(CC BY-SA 4.0).

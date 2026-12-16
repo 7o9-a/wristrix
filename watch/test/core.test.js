@@ -116,7 +116,7 @@ test('long texts are cut at characters and split into small messages', () => {
   const out = P.encodeChat(many, false);
   for (const m of out) assert.ok(P.utf8Length(m.Text) <= P.CHUNK_BYTES);
   const records = out.slice(1).flatMap(m => m.Text.split('\x1e').filter(Boolean));
-  assert.equal(records.length, 20);
+  assert.equal(records.length, 11);  // 7000 bytes
   assert.equal(records.at(-1).split('\x1f')[0], '29');
   assert.ok(P.utf8Length(records[0].split('\x1f')[4]) < 600);
   assert.ok(!records[0].includes('�'));
