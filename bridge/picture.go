@@ -72,7 +72,7 @@ func pictureOf(evt *database.Event) (p *Picture, full, small pictureFile) {
 	}
 	if !sticker && c.FileName != "" && c.FileName != c.Body {
 		c.RemoveReplyFallback()
-		p.Caption = c.Body
+		p.Caption, _ = bodyOf(&c)
 	}
 	return
 }

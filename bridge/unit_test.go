@@ -98,6 +98,37 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestFormatting(t *testing.T) {
+	show := strings.NewReplacer("\x01", "{b}", "\x02", "{i}", "\x03", "{s}", "\x04", "{u}", "\x05", "{c}", "\x06", "{q}", "\x07", "{p}", "\x08", "{>}")
+	for in, want := range map[string][2]string{
+		`That is <strong>really <em>very</em></strong> good`:                                {"That is really very good", "That is {b}really {i}very{b}{i} good"},
+		`<strong>Bold</strong>, <del>gone</del> <u>under</u>`:                               {"Bold, gone under", "{b}Bold{b}, {s}gone{s} {u}under"},
+		"<p>One</p>\n<p>Two<br>Three</p>":                                                   {"One\n\nTwo\nThree", ""},
+		"<p>Buy:</p>\n<ul>\n<li>Milk</li>\n<li><p>Eggs, <b>six</b></p></li>\n</ul>\nBye":    {"Buy:\n\n• Milk\n• Eggs, six\nBye", "Buy:\n\n• {>}Milk\n• {>}Eggs, {b}six{b}\nBye"},
+		`<ol start="3"><li>A<ul><li>B</li></ul></li><li>C</li></ol>`:                        {"3. A\n  • B\n4. C", "3. {>}A\n  • {>}B\n4. {>}C"},
+		`<blockquote><p>Old</p><p>words</p></blockquote>New`:                                {"> Old\n\n> words\n\nNew", "{q}Old\n\nwords\n\n{q}New"},
+		"Run <code>ls -l</code>:<pre><code class=\"x\">if a:\n    b\n</code></pre>":         {"Run ls -l:\nif a:\n    b", "Run {c}ls -l{c}:\n{p}if a:\n    b"},
+		`<h2>Plan</h2><p>Go</p>`:                                                            {"Plan\n\nGo", "{b}Plan{b}\n\nGo"},
+		`<a href="https://matrix.to/#/@ben:x">Ben</a> see <a href="https://x.org">this</a>`: {"Ben see this", "{b}Ben{b} see {u}this"},
+		`It is <span data-mx-spoiler="film">the butler</span>`:                              {"It is [Spoiler: film]", ""},
+		`<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>`:         {"A | B\n1 | 2", "{b}A{b} | {b}B{b}\n1 | 2"},
+		`<img data-mx-emoticon src="mxc://x/y" alt=":cat:"> <script>x</script>1 &lt; 2`:     {":cat: 1 < 2", ""},
+		"a\x01b <b>c\x06</b>":      {"ab c", "ab {b}c"},
+		`<mx-reply>Old</mx-reply>`: {"**body**", ""},
+	} {
+		plain, rich := bodyOf(&event.MessageEventContent{MsgType: event.MsgText, Body: "**body**", Format: event.FormatHTML, FormattedBody: in})
+		if rich = show.Replace(rich); plain != want[0] || rich != want[1] {
+			t.Errorf("%s:\n%q\n%q", in, plain, rich)
+		}
+	}
+	if plain, rich := bodyOf(&event.MessageEventContent{MsgType: event.MsgText, Body: " 2*3*4 "}); plain != "2*3*4" || rich != "" {
+		t.Errorf("%q %q", plain, rich)
+	}
+	if got := richForWatch("\x01𝓖𝓸\x01 → Да", true); got != "\x01Go\x01 → Da" && got != "\x01Go\x01 ➡ Da" {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestShorten(t *testing.T) {
 	if got := shorten("Grüße 😊 an alle", 8); got != "Grüße 😊…" && got != "Grüße…" {
 		t.Errorf("%q", got)

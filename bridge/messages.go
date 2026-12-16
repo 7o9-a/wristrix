@@ -48,6 +48,7 @@ type Message struct {
 	Unread    bool     `json:"unread,omitempty"`
 	Sender    string   `json:"sender"`
 	Text      string   `json:"text"`
+	Rich      string   `json:"rich,omitempty"` // the same with its formatting, or the caption of a picture, see rich.go
 	At        int64    `json:"at"`
 	Reactions string   `json:"reactions,omitempty"`
 	Picture   *Picture `json:"picture,omitempty"`
@@ -71,25 +72,32 @@ func word(lang, key string) string {
 
 // describe turns an event into text for a small screen. It returns "" for what is not a message.
 func describe(evt *database.Event, lang string) string {
+	text, _ := describeRich(evt, lang)
+	return text
+}
+
+// describeRich also returns the text with its formatting, if it has any. For a picture that is its caption.
+func describeRich(evt *database.Event, lang string) (string, string) {
 	switch evt.GetType() {
 	case event.EventEncrypted:
-		return word(lang, "encrypted")
+		return word(lang, "encrypted"), ""
 	case event.EventSticker:
-		return word(lang, "sticker")
+		return word(lang, "sticker"), ""
 	case event.EventUnstablePollStart:
-		return word(lang, "poll")
+		return word(lang, "poll"), ""
 	case event.EventMessage:
 	default:
-		return ""
+		return "", ""
 	}
 	var c event.MessageEventContent
 	if json.Unmarshal(evt.GetContent(), &c) != nil {
-		return word(lang, "message")
+		return word(lang, "message"), ""
 	}
 	c.RemoveReplyFallback()
+	body, rich := bodyOf(&c)
 	caption := ""
 	if c.FileName != "" && c.FileName != c.Body {
-		caption = strings.TrimSpace(c.Body)
+		caption = body
 	}
 	label := ""
 	switch c.MsgType {
@@ -117,14 +125,17 @@ func describe(evt *database.Event, lang string) string {
 	case event.MsgLocation:
 		label = word(lang, "location")
 	case event.MsgEmote:
-		return "* " + strings.TrimSpace(c.Body)
+		if rich != "" {
+			rich = "* " + rich
+		}
+		return "* " + body, rich
 	default:
-		return strings.TrimSpace(c.Body)
+		return body, rich
 	}
-	if caption != "" {
-		return label + ": " + caption
+	if caption == "" {
+		return label, ""
 	}
-	return label
+	return label + ": " + caption, rich
 }
 
 func (a *Account) displayName(ctx context.Context, room id.RoomID, user id.UserID) string {
@@ -291,7 +302,7 @@ func (a *Account) readable(ctx context.Context, room id.RoomID, evts []*database
 		if evt.LastEditRowID > 0 && evt.LastEditRef == nil {
 			evt.LastEditRef, _ = a.cli.DB.Event.GetByRowID(ctx, evt.LastEditRowID)
 		}
-		text := describe(evt, lang)
+		text, rich := describeRich(evt, lang)
 		if text == "" {
 			continue
 		}
@@ -307,7 +318,7 @@ func (a *Account) readable(ctx context.Context, room id.RoomID, evts []*database
 			re = append(re, key)
 		}
 		out = append(out, Message{ID: int64(evt.RowID), Own: evt.Sender == a.User, Sender: names[evt.Sender],
-			Text: shorten(text, 1000), At: evt.Timestamp.UnixMilli(), Reactions: strings.Join(re, ""), Picture: picture})
+			Text: shorten(text, 1000), Rich: shorten(rich, 1000), At: evt.Timestamp.UnixMilli(), Reactions: strings.Join(re, ""), Picture: picture})
 	}
 	return out
 }

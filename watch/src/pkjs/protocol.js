@@ -15,6 +15,7 @@ var OPTION_LEN = 64;
 var DETAIL_LEN = 64;
 var MAX_CHATS = 30;
 var MAX_MESSAGES = 20;  // 12 on the Pebble 2 Duo
+var SMALL_TEXTS_LEN = 4800;  // what that one has for all texts of a chat, with a terminating zero each
 var MAX_FOUND = 8;
 var MAX_OPTIONS = 10;
 var CHUNK_BYTES = 900;
@@ -56,9 +57,17 @@ function truncateUtf8(str, maxBytes) {
 }
 
 // Keeps line breaks in messages, drops characters the watch uses or cannot show
-function clean(str, lines) {
-  str = String(str == null ? '' : str).replace(/[\x00-\x09\x0b-\x1f​‍︎️]+/g, '');
+function clean(str, lines, marks) {
+  str = String(str == null ? '' : str).replace(marks ? /[\x00\x09\x0b-\x1f​‍︎️]+/g : /[\x00-\x09\x0b-\x1f​‍︎️]+/g, '');
   return (lines ? str.replace(/\n{3,}/g, '\n\n') : str.replace(/\s+/g, ' ')).trim();
+}
+
+// Turns off what is still on at the end of a formatted text, so that it ends there
+function endMarks(text) {
+  for (var c = 1; c < 8; c++) {
+    if (text.split(String.fromCharCode(c)).length % 2 === 0) text += String.fromCharCode(c);
+  }
+  return text;
 }
 
 // records: [[field, ...], ...] -> messages of at most CHUNK_BYTES, every one with the same base fields
@@ -106,14 +115,20 @@ function pictureSize(picture, box) {
 
 function encodeChat(chat, incoming, limit, box) {
   var flags = (chat.dm ? Flag.DM : 0) | (incoming ? Flag.INCOMING : 0) | (chat.unread ? Flag.UNREAD : 0);
+  var small = limit && limit < MAX_MESSAGES;
+  var records = chat.messages.slice(-(limit || MAX_MESSAGES)).map(function (m) {
+    // Text with formatting has marks in it, see src/c/rich.c. For a picture it is the caption.
+    var text = m.rich && (!m.picture || box) ? clean(m.rich, true, true) : clean(m.picture && box ? m.picture.caption : m.text, true);
+    if (m.reactions) text = endMarks(text) + (text ? ' ' : '') + '[' + clean(m.reactions) + ']';
+    var size = m.picture && box ? pictureSize(m.picture, box) : { w: 0, h: 0 };
+    return [m.id, (m.own ? Flag.OWN : 0) | (m.unread ? Flag.UNREAD : 0), Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
+      truncateUtf8(text, TEXT_LEN - 1), size.w, size.h];
+  });
+  // The small watch has less room. If it isn't enough, the oldest ones stay away.
+  var room = SMALL_TEXTS_LEN, first = records.length;
+  while (small && first > 0 && (room -= utf8Length(records[first - 1][4]) + 1) >= 0) first--;
   return [{ Type: Type.CHAT, Id: chat.id, Flags: flags, Text: truncateUtf8(clean(chat.name), NAME_LEN - 1) }].concat(
-    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, chat.messages.slice(-(limit || MAX_MESSAGES)).map(function (m) {
-      var text = clean(m.picture && box ? m.picture.caption : m.text, true);
-      if (m.reactions) text += (text ? ' ' : '') + '[' + clean(m.reactions) + ']';
-      var size = m.picture && box ? pictureSize(m.picture, box) : { w: 0, h: 0 };
-      return [m.id, (m.own ? Flag.OWN : 0) | (m.unread ? Flag.UNREAD : 0), Math.floor(m.at / 1000), truncateUtf8(clean(m.sender), SENDER_LEN - 1),
-        truncateUtf8(text, TEXT_LEN - 1), size.w, size.h];
-    })));
+    encodeChunks({ Type: Type.MESSAGES, Id: chat.id }, small ? records.slice(first) : records));
 }
 
 // bytes: array of numbers. Without any, the watch knows that there is nothing to show.

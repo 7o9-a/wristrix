@@ -1,7 +1,7 @@
 {
   "name": "wristrix",
   "author": "gymnae",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "description": "Matrix messages on your Pebble: read, speak a reply, react.",
   "keywords": [
     "pebble-app",

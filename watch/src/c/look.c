@@ -223,14 +223,18 @@ static int32_t prv_sqrt(int32_t n) {
 }
 #endif
 
-int16_t round_inset(int16_t top, int16_t bottom) {
+int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom) {
 #if defined(PBL_ROUND)
-  const int32_t r = PBL_DISPLAY_WIDTH / 2;
-  const int32_t a = abs(top - r), b = abs(bottom - r), far = a > b ? a : b;
-  return far >= r ? r : r - prv_sqrt(r * r - far * far);
+  const int32_t middle = PBL_DISPLAY_WIDTH / 2, r = middle - margin;
+  const int32_t a = abs(top - middle), b = abs(bottom - middle), far = a > b ? a : b;
+  return far >= r ? middle : middle - prv_sqrt(r * r - far * far);
 #else
-  return 0;
+  return margin;
 #endif
+}
+
+int16_t round_inset(int16_t top, int16_t bottom) {
+  return round_inset_in(0, top, bottom);
 }
 
 // Where a line of text fits into a cell

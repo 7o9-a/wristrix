@@ -312,6 +312,7 @@ void photo_window_push(int32_t chat, int32_t message, int w, int h) {
     return;
   }
   picture_keep(message);  // it needs the memory of the others
+  rich_forget();
   const GSize size = GSize(W, H);
   const GBitmapFormat format = PBL_IF_COLOR_ELSE(GBitmapFormat4BitPalette, GBitmapFormat1Bit);
   s_bitmap = gbitmap_create_blank(size, format);

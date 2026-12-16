@@ -10,6 +10,7 @@
 #define DETAIL_LEN 64
 #define MAX_CHATS 30     // favourites and the 20 most recent
 #define MAX_MESSAGES PBL_IF_COLOR_ELSE(20, 12)  // the watches with colour have twice the memory, see index.js
+#define TEXTS_LEN PBL_IF_COLOR_ELSE(MAX_MESSAGES * TEXT_LEN, 4800)  // all texts of a chat, see protocol.js
 #define MAX_FOUND 8
 #define MAX_OPTIONS 10
 
@@ -62,7 +63,7 @@ typedef struct {
   uint8_t pic_w, pic_h;  // 0 = no picture
   uint32_t at;
   char sender[SENDER_LEN];
-  char text[TEXT_LEN];
+  uint16_t text;  // where it begins in texts, see message_text()
 } Message;
 
 typedef struct {
@@ -71,7 +72,12 @@ typedef struct {
   char name[NAME_LEN];
   int count;
   Message messages[MAX_MESSAGES];
+  char texts[TEXTS_LEN];  // one after the other, as most are short
 } Conversation;
+
+static inline const char *message_text(const Conversation *c, int i) {
+  return c->texts + c->messages[i].text;
+}
 
 typedef struct {
   int count;
@@ -144,6 +150,17 @@ int16_t look_header_height(void);
 void look_setup_menu(MenuLayer *menu, Window *window);
 void look_colour_menu(MenuLayer *menu, Window *window);
 int16_t round_inset(int16_t top, int16_t bottom);  // how far the edge of the screen reaches in, in screen coordinates
+int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom);  // the same for a circle smaller by margin
+
+// --- rich.c: messages with formatting ---
+// Where a line of text goes that should be at y: lower if there is no room for it, and as wide as the screen is there
+typedef GRect Box;  // GRect( is a macro
+typedef Box (*RichLine)(int16_t y, int16_t h);
+bool rich_is(const char *text);  // false: plain text, which the system draws better
+int16_t rich_height(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line);
+// Only what is on the screen between top and bottom
+void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t top, int16_t bottom);
+void rich_forget(void);  // the texts have changed
 
 // --- comm.c ---
 void comm_init(void);

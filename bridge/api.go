@@ -803,6 +803,7 @@ func (v *ChatView) forWatch(r *http.Request) *ChatView {
 		if m.Picture != nil {
 			m.Picture.Caption = forWatch(m.Picture.Caption, latin(r))
 		}
+		m.Rich = richForWatch(m.Rich, latin(r))
 		m.Sender, m.Text, m.Reactions = forWatch(m.Sender, latin(r)), forWatch(m.Text, latin(r)), forWatch(m.Reactions, latin(r))
 	}
 	return v

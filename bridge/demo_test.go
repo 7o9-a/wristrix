@@ -93,7 +93,12 @@ func TestDemo(t *testing.T) {
 	mux.Handle("/", tb.routes())
 	mux.HandleFunc("/demo/say", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		people[q.Get("who")].say(t, rooms[q.Get("room")], q.Get("text"))
+		if formatted := q.Get("html"); formatted != "" {
+			must(people[q.Get("who")].Send(t.Context(), rooms[q.Get("room")], event.EventMessage,
+				&event.MessageEventContent{MsgType: event.MsgText, Body: q.Get("text"), Format: event.FormatHTML, FormattedBody: formatted}, false, true))
+		} else {
+			people[q.Get("who")].say(t, rooms[q.Get("room")], q.Get("text"))
+		}
 		fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("/demo/photo", func(w http.ResponseWriter, r *http.Request) {

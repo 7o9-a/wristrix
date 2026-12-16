@@ -196,7 +196,11 @@ static void prv_messages(int32_t chat, const char *p, int index, int count) {
     m->flags = (uint8_t)n;
     p = prv_number(p, &m->at);
     p = prv_field(p, m->sender, sizeof(m->sender));
-    p = prv_field(p, m->text, sizeof(m->text));
+    const int before = index - 2;  // index is the next one already
+    const size_t from = before < 0 ? 0 : s_staging.messages[before].text + strlen(message_text(&s_staging, before)) + 1;
+    m->text = from < TEXTS_LEN ? from : TEXTS_LEN - 1;
+    const size_t room = TEXTS_LEN - m->text;
+    p = prv_field(p, s_staging.texts + m->text, room < TEXT_LEN ? room : TEXT_LEN);
     p = prv_number(p, &n);
     m->pic_w = (uint8_t)n;
     p = prv_end_record(prv_number(p, &n));

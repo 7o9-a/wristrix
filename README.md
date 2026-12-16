@@ -132,12 +132,14 @@ The watch feels only one finger, so there is no pinching.
 | Up | Older messages |
 | Down | Newer messages, after the newest back to the list of chats |
 
-A chat shows its last 20 messages (12 on the Pebble 2 Duo). On a watch with a touchscreen you can also double-tap a
+A chat shows its last 20 messages (up to 12 on the Pebble 2 Duo). On a watch with a touchscreen you can also double-tap a
 message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
 screen. In the reply menu, too, a double tap chooses.
 
 A dot marks unread messages, in the list of chats and inside a chat. In an open chat the dots stay, so that you can see what
-is new; they are gone the next time you open it.
+is new; they are gone the next time you open it. On the Pebble Round 2 your own messages have a band along the edge of the screen.
+
+Formatting is shown as in other Matrix apps: bold, italic, struck out, links, lists, quotes and code. Spoilers stay hidden.
 
 Messages you have seen on the watch count as read in your other Matrix apps too. If a message opened the app, that happens
 once you press a button or touch the screen, so nothing is marked as read while the watch is on the table.

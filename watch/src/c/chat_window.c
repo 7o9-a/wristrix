@@ -8,6 +8,7 @@
 // moves by whole screens. The messages still flow: a long one goes on next to its neighbours on the next screen.
 //
 // The selected message has bigger letters and a frame. Its text stays on the background, for the contrast.
+// On a round screen the wearer's own messages have a band along the edge.
 
 #define HEAD_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
 #define HEAD_H PBL_IF_ROUND_ELSE(36, BIG ? 32 : 24)
@@ -20,6 +21,7 @@
 #define GAP (BIG ? 13 : 9)
 #define PAD (GAP / 2 - 1)     // the frame of the selected message is this far around it
 #define LINE (BIG ? 2 : 1)    // its width
+#define BAND 7                // the one of the wearer's own messages
 
 static Window *s_window;
 static Layer *s_frame;         // header and what the buttons do
@@ -94,24 +96,37 @@ static GRect prv_text_box(int16_t y, int16_t h) {
                            GRect(look_left() ? SIDE + 3 : LEFT, y, PBL_DISPLAY_WIDTH - LEFT - SIDE - 3, h));
 }
 
-// On a round screen the wearer's own messages are on the right and those of others on the left
-static GTextAlignment prv_align(int i) {
-  return PBL_IF_ROUND_ELSE(s_chat.messages[i].flags & FLAG_OWN, false) ? GTextAlignmentRight : GTextAlignmentLeft;
+// For formatted text, which is laid out line by line
+static GRect prv_line(int16_t y, int16_t h) {
+#if defined(PBL_ROUND)
+  if (y % VIEW_H + h > VIEW_H) {
+    y += VIEW_H - y % VIEW_H;
+  }
+  // As the system does it: to the edge of a circle that is smaller by FLOW
+  const int16_t inset = round_inset_in(FLOW, HEAD_H + y % VIEW_H, HEAD_H + y % VIEW_H + h);
+  return GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, h);
+#else
+  return prv_text_box(y, h);
+#endif
 }
 
 static int16_t prv_height(int i, int16_t in_page, bool active) {
   const int16_t before = prv_head_h() + prv_picture_h(i);
-  if (!s_chat.messages[i].text[0] && s_chat.messages[i].pic_h) {
+  if (!message_text(&s_chat, i)[0] && s_chat.messages[i].pic_h) {
     return before;
+  }
+  const int16_t line_h = active ? look()->active_h : look()->text_h;
+  if (rich_is(message_text(&s_chat, i))) {
+    return before + rich_height(message_text(&s_chat, i), active ? look()->active : look()->text, line_h, in_page + before, prv_line) + line_h / 5;
   }
   GTextAttributes *flow = prv_flow(in_page + before);
   const GSize size = graphics_text_layout_get_content_size_with_attributes(
-    s_chat.messages[i].text, fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
-    prv_align(i), flow);
+    message_text(&s_chat, i), fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
+    GTextAlignmentLeft, flow);
   if (flow) {
     graphics_text_attributes_destroy(flow);
   }
-  return before + size.h + (active ? look()->active_h : look()->text_h) / 5;  // the size leaves out what hangs below the line
+  return before + size.h + line_h / 5;  // the size leaves out what hangs below the line
 }
 
 #if defined(PBL_ROUND)
@@ -455,6 +470,16 @@ static void prv_draw_frame(Layer *layer, GContext *ctx) {
   }
 }
 
+#if defined(PBL_ROUND)
+// Along the edge of the screen, on one side
+static void prv_draw_edge(GContext *ctx, int16_t top, int16_t bottom, int16_t w, bool right) {
+  for (int16_t y = top; y < bottom; y++) {
+    const int16_t on_screen = HEAD_H + y % VIEW_H, x = round_inset(on_screen, on_screen);
+    graphics_fill_rect(ctx, GRect(right ? PBL_DISPLAY_WIDTH - x - w : x, y, w, 1), 0, GCornerNone);
+  }
+}
+#endif
+
 // Around the selected message. On a round screen the sides are the edge of the screen.
 static void prv_draw_mark(GContext *ctx, int i) {
   const int16_t top = s_tops[i] - PAD, h = s_heights[i] + 2 * PAD, head = prv_head_h() + PAD;
@@ -477,16 +502,8 @@ static void prv_draw_mark(GContext *ctx, int i) {
 #if defined(PBL_ROUND)
   graphics_fill_rect(ctx, GRect(0, top, box.size.w, LINE), 0, GCornerNone);
   graphics_fill_rect(ctx, GRect(0, top + h - LINE, box.size.w, LINE), 0, GCornerNone);
-  const int16_t r = PBL_DISPLAY_WIDTH / 2, page = s_tops[i] / VIEW_H;
-  for (int p = page; p * VIEW_H < top + h; p++) {
-    const int16_t middle = p * VIEW_H + PBL_DISPLAY_HEIGHT / 2 - HEAD_H;
-    const int16_t from = top > p * VIEW_H ? top : p * VIEW_H, to = top + h < (p + 1) * VIEW_H ? top + h : (p + 1) * VIEW_H;
-    for (int16_t y = from; y < to; y++) {
-      const int16_t x = round_inset(y - middle + r, y - middle + r);
-      graphics_fill_rect(ctx, GRect(x, y, LINE + 1, 1), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(PBL_DISPLAY_WIDTH - x - LINE - 1, y, LINE + 1, 1), 0, GCornerNone);
-    }
-  }
+  prv_draw_edge(ctx, top, top + h, LINE + 1, false);
+  prv_draw_edge(ctx, top, top + h, LINE + 1, true);
 #else
   for (int n = 0; n < LINE; n++) {
     graphics_draw_round_rect(ctx, grect_inset(box, GEdgeInsets(n)), 4 - n);
@@ -512,11 +529,11 @@ static void prv_draw_picture(GContext *ctx, const Message *m, int16_t y) {
   graphics_draw_text(ctx, str(S_PHOTO), fonts_get_system_font(look()->small), box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
-static void prv_draw_message(GContext *ctx, int i) {
+static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   const Message *m = &s_chat.messages[i];
+  const char *text = message_text(&s_chat, i);
   const bool own = m->flags & FLAG_OWN, selected = i == s_selected;
   const int16_t y = s_tops[i], head = prv_head_h();
-  const GTextAlignment align = prv_align(i);
   char line[SENDER_LEN + 16], when[12];
   format_time(when, sizeof(when), m->at);
   if (!own && (s_chat.flags & FLAG_DM)) {
@@ -535,6 +552,10 @@ static void prv_draw_message(GContext *ctx, int i) {
   }
   GRect box = prv_text_box(y, look()->small_h);
 #if defined(PBL_ROUND)
+  if (own) {
+    graphics_context_set_fill_color(ctx, colours()->accent);
+    prv_draw_edge(ctx, y - (selected ? PAD : 0), prv_bottom(i) + (selected ? PAD : 0), BAND, true);
+  }
   const int16_t on_screen = HEAD_H + y % VIEW_H, edge = round_inset(on_screen + head / 4, on_screen + head) + 5, inset = edge > FLOW ? edge : FLOW;
   box = GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, look()->small_h);
 #endif
@@ -544,18 +565,23 @@ static void prv_draw_message(GContext *ctx, int i) {
   if (m->flags & FLAG_UNREAD) {
     box = look_draw_dot(ctx, box, look()->small_h, PBL_IF_COLOR_ELSE(GColorRed, selected ? GColorWhite : GColorBlack));
   }
-  graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, align, NULL);
+  graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   if (m->pic_h) {
     prv_draw_picture(ctx, m, y + head + 3);
   }
-  if (!m->text[0]) {
+  if (!text[0]) {
     return;
   }
   const int16_t before = head + prv_picture_h(i);
   graphics_context_set_text_color(ctx, colours()->text);
+  if (rich_is(text)) {
+    rich_draw(ctx, layer, text, selected ? look()->active : look()->text, selected ? look()->active_h : look()->text_h, y + before, prv_line,
+              HEAD_H, HEAD_H + VIEW_H);
+    return;
+  }
   GTextAttributes *flow = prv_flow(y % VIEW_H + before);
-  graphics_draw_text(ctx, m->text, fonts_get_system_font(selected ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
-                     GTextOverflowModeWordWrap, align, flow);
+  graphics_draw_text(ctx, text, fonts_get_system_font(selected ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
+                     GTextOverflowModeWordWrap, GTextAlignmentLeft, flow);
   if (flow) {
     graphics_text_attributes_destroy(flow);
   }
@@ -572,7 +598,7 @@ static void prv_draw_content(Layer *layer, GContext *ctx) {
   }
   for (int i = 0; i < s_chat.count; i++) {
     if (prv_bottom(i) + GAP >= top && s_tops[i] - GAP <= top + VIEW_H) {
-      prv_draw_message(ctx, i);
+      prv_draw_message(ctx, layer, i);
     }
   }
 }
@@ -895,6 +921,7 @@ static void prv_unload(Window *window) {
     s_picture_timer = NULL;
   }
   picture_clear();
+  rich_forget();
   layer_destroy(s_frame);
   layer_destroy(s_content);
   layer_destroy(s_view);
@@ -945,6 +972,7 @@ void chat_window_show(const Conversation *c) {
   const bool opened = !same || !s_loaded, incoming = c->flags & FLAG_INCOMING;
   s_unread = (same && s_unread) || incoming || (c->flags & FLAG_UNREAD);
   s_chat = *c;
+  rich_forget();
   s_loaded = true;
   s_selected = c->count ? c->count - 1 : 0;
   bool found = false;
