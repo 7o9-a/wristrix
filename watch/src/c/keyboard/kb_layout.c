@@ -72,8 +72,8 @@ static void prv_even_row(KbRow *row, int count, int left, int span) {
 // The overlay has shorter rows, and the keys go down until the space bar is a cap 28 px deep, so
 // that the app's own content keeps the top of the circle
 static void prv_round(KbLayout *l, int size, bool overlay) {
-  int rh = SCALE(overlay ? 24 : 28, size);
-  int top0 = overlay ? l->height - SCALE(29, size) - 4 * rh : l->height / 2 - SCALE(18, size);
+  int rh = SCALE(overlay ? 24 : 34, size); // Wristrix: 28, in the place of the suggestions too
+  int top0 = overlay ? l->height - SCALE(29, size) - 4 * rh : SCALE(88, size);
   int inset = 2;
 
   for (int r = 0; r < 4; r++) {
@@ -92,9 +92,10 @@ static void prv_round(KbLayout *l, int size, bool overlay) {
   kb_layout_chord(l->width, l->height, row->top, row->bottom, inset, &x, &w);
   prv_even_row(row, 9, x, w);
 
-  // z to m are as wide as the others, and delete takes what is left
+  // Delete is one and a half letters wide. Wristrix: z to m share the rest.
   row = &l->rows[2];
   kb_layout_chord(l->width, l->height, row->top, row->bottom, inset, &x, &w);
+  pitch = w * 2 / 17;
   for (int i = 0; i < 7; i++) {
     prv_set_key(row, i, KbKindChar, i, '\0', x + pitch * i, x + pitch * (i + 1), row->top, rh);
   }
@@ -104,7 +105,8 @@ static void prv_round(KbLayout *l, int size, bool overlay) {
   // Shift, 123 and send share what the comma and the period leave
   row = &l->rows[3];
   kb_layout_chord(l->width, l->height, row->top, row->bottom, inset, &x, &w);
-  int big = (w - pitch * 2) / 3;
+  int big = w / 5;
+  pitch = big;
   int edge = x + big;
   prv_set_key(row, 0, KbKindShift, -1, '\0', x, edge, row->top, rh);
   prv_set_key(row, 1, KbKindSymbols, -1, '\0', edge, edge + big, row->top, rh);
@@ -135,18 +137,14 @@ static void prv_round(KbLayout *l, int size, bool overlay) {
   row->count = 1;
   l->row_count = 5;
 
-  l->strip.h = KB_STRIP_H;
-  l->strip.y = (int16_t)(top0 - KB_STRIP_H);
-  kb_layout_chord(l->width, l->height, l->strip.y, l->strip.y + KB_STRIP_H, inset, &x, &w);
-  l->strip.x = (int16_t)x;
-  l->strip.w = (int16_t)w;
+  l->field_bottom = (int16_t)(top0 - 4);
   l->field_max_lines = 2;
 }
 
 // Rectangular screens: a grid 20 units wide, as the keyboard of Pebblegram has always had. The
 // overlay has its rows, 22 px tall.
 static void prv_rect(KbLayout *l, bool overlay) {
-  int rh = overlay ? 22 : 26;
+  int rh = overlay ? 22 : 40;
   int span = l->width - 4;
   int top0 = l->height - 3 - rh * 4;
   for (int r = 0; r < 4; r++) {
@@ -181,8 +179,8 @@ static void prv_rect(KbLayout *l, bool overlay) {
   row->count = 5;
   l->row_count = 4;
 
-  l->strip = (KbRect){2, (int16_t)(top0 - KB_STRIP_H), (int16_t)span, KB_STRIP_H};
-  l->field_max_lines = 3;
+  l->field_bottom = (int16_t)(top0 - 4);
+  l->field_max_lines = overlay ? 3 : 2;
 }
 
 void kb_layout_compute(KbLayout *l, int width, int height, bool round, bool overlay) {
@@ -192,7 +190,6 @@ void kb_layout_compute(KbLayout *l, int width, int height, bool round, bool over
   } else {
     prv_rect(l, overlay);
   }
-  l->field_bottom = (int16_t)(l->strip.y - 2);
   int top = l->field_bottom - (l->field_max_lines * KB_LINE_H + KB_FIELD_PAD * 2);
   int x = 2;
   int w = width - 4;
@@ -213,15 +210,6 @@ int kb_layout_top(const KbLayout *l, int lines) {
   return kb_layout_field(l, lines).y - KB_FIELD_GAP;
 }
 
-KbRect kb_layout_strip_slot(const KbLayout *l, int slot) {
-  int left = l->strip.x + l->strip.w * slot / 3;
-  int right = l->strip.x + l->strip.w * (slot + 1) / 3;
-  return (KbRect){
-    (int16_t)(left + 1), (int16_t)(l->strip.y + 1), (int16_t)(right - left - 2),
-    (int16_t)(l->strip.h - 2)
-  };
-}
-
 const KbKey *kb_layout_key(const KbLayout *l, int row, int index) {
   return &l->rows[row].keys[index];
 }
@@ -232,12 +220,8 @@ KbHit kb_layout_hit(const KbLayout *l, int x, int y) {
   if (y < field_top) {
     return none;
   }
-  if (y < l->strip.y) {
-    return (KbHit){KbTargetField, -1, -1};
-  }
   if (y < l->rows[0].top) {
-    int slot = l->strip.w > 0 ? (x - l->strip.x) * 3 / l->strip.w : 0;
-    return (KbHit){KbTargetSuggestion, -1, (int8_t)MAX(0, MIN(2, slot))};
+    return (KbHit){KbTargetField, -1, -1};
   }
   // A little slack below the last row, where the bezel is
   const KbRow *last = &l->rows[l->row_count - 1];
@@ -258,32 +242,4 @@ KbHit kb_layout_hit(const KbLayout *l, int x, int y) {
     }
   }
   return none;
-}
-
-void kb_layout_word_point(const KbLayout *l, int x, int y, int *wx, int *wy) {
-  int top = l->rows[0].top;
-  int row_h = l->rows[0].bottom - l->rows[0].top;
-  int vy = (y - top) * 16 / row_h;
-  vy = MAX(0, MIN(47, vy));
-  const KbRow *row = &l->rows[vy / 16];
-  int letters = row == &l->rows[1] ? 9 : row == &l->rows[2] ? 7 : 10;
-  // Where the first letter of the row sits among the ten, in half keys
-  int offset = row == &l->rows[1] ? 1 : row == &l->rows[2] ? 3 : 0;
-  int first = l->round || row == &l->rows[0] || row == &l->rows[1] ? 0 : 1;
-  const KbKey *keys = &row->keys[first];
-  int vx;
-  if (x < keys[0].x0) {
-    vx = (offset * 8) + 0;
-  } else if (x >= keys[letters - 1].x1) {
-    vx = (offset + letters * 2) * 8 - 1;
-  } else {
-    int i = 0;
-    while (i < letters - 1 && x >= keys[i].x1) {
-      i++;
-    }
-    int width = MAX(1, keys[i].x1 - keys[i].x0);
-    vx = (offset + i * 2) * 8 + (x - keys[i].x0) * 16 / width;
-  }
-  *wx = MAX(0, MIN(159, vx));
-  *wy = vy;
 }

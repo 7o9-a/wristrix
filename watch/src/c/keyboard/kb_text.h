@@ -9,24 +9,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#ifndef KB_WORD_MAX
-#define KB_WORD_MAX 24
-#endif
-
 bool kb_is_letter(char c);
 
 //! True at the start of the text and after a sentence's end
 bool kb_text_sentence_start(const char *text, size_t cursor);
-
-//! The word that ends at the cursor, as plain letters and apostrophes. False when the cursor is
-//! mid-word or next to digits or non-ASCII text.
-bool kb_text_word_before_cursor(const char *text, size_t cursor, size_t *start);
-
-//! Gives the lowercase word the letter case of typed: Teh becomes The, TEH becomes THE
-void kb_text_match_case(const char *typed, char *word);
-
-//! A lone i, or i'm, i'll and so on, is an I
-void kb_text_capitalise_i(char *word);
 
 //! Byte offsets of the UTF-8 characters around pos
 size_t kb_text_prev_char(const char *text, size_t pos);

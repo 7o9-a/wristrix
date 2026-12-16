@@ -5,13 +5,12 @@
 #include "kb_layout.h"
 #include "kb_platform.h"
 #include "kb_text.h"
-#include "kb_words.h"
 
 #if KB_SUPPORTED
 
 // Keys commit on lift-off (slide to correct), except delete, which fires on touch-down and
-// repeats while held. A drag across 2+ other letters is a swipe word instead; a drag along the
-// space bar or the text moves the cursor.
+// repeats while held. A drag along the space bar or the text moves the cursor.
+// Wristrix: no words, suggestions or swiping, see README.md.
 
 #define KB_WRAP_CAP          24
 #define KB_REPEAT_DELAY_MS   450
@@ -24,31 +23,18 @@
 #define KB_SPACE_DRAG_START  6
 #define KB_FIELD_DRAG_START  6
 #define KB_SPACE_DRAG_STEP   7
-#define KB_SWIPE_OTHER_KEYS  2
-#define KB_SWIPE_KEYS_MAX    41 // the word engine reads up to 40
-#define KB_SWIPE_SAMPLE_PX   4
-#define KB_SWIPE_PTS         64
-#define KB_TRAIL_POINTS      10
-#define KB_SUGGESTIONS       3
 
 #define KB_MIN(a, b) (((a) < (b)) ? (a) : (b))
 #define KB_MAX(a, b) (((a) > (b)) ? (a) : (b))
 
-typedef enum {
-  KbStripWords, // completions for the word being typed
-  KbStripUndo,  // slot 0 holds the word autocorrect replaced
-  KbStripSwipe  // best swiped word plus alternatives
-} KbStripMode;
-
 static const char *const KB_ALPHA[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
-static const char *const KB_SYMBOLS[3] = {"1234567890", "-/:;()$&@", ".,?!'\"+"};
 // Wristrix: the umlauts are one byte each here (Latin-1), and UTF-8 in the text and on the keys
 static const char *const KB_ALPHA_DE[3] = {"qwertzuiop", "asdfghjkl", "yxcvbnm"};
-static const char *const KB_SYMBOLS_DE[3] = {"1234567890", "-/:;()$&@", "\xe4\xf6\xfc\xdf?!\""};
-static const char *const KB_SYMBOLS_2[3] = {"[]{}#%^*+=", "_\\|~<>`;:", ".,?!'\"@"};
+static const char *const KB_SYMBOLS[3] = {"1234567890", "-/:;()'&@", "\xe4\xf6\xfc\xdf?!\""};
+static const char *const KB_SYMBOLS_2[3] = {"[]{}#%^*+=", "_\\|~<>`$:", "\xe9\xe8\xe0\xe7?!\""};
 
 // The keyboard is a layer of the app's window, the whole of the window's bounds so that the key
-// preview and the swipe trail can reach above the keys. A keyboard window is a full one in a
+// preview can reach above the keys. A keyboard window is a full one in a
 // window of its own, which it closes on a submit; window is NULL otherwise.
 struct KeyboardLayer {
   Window *window;
@@ -93,23 +79,6 @@ struct KeyboardLayer {
   int drag_anchor;   // space bar: finger x; text field: finger y
   GPoint last_point;
 
-  bool words_ready;
-  KbStripMode strip_mode;
-  char sugg[KB_SUGGESTIONS][KB_WORD_MAX];
-  // What a tap on the strip replaces in Undo / Swipe mode (Words mode finds the word itself)
-  uint16_t rep_start;
-  uint16_t rep_len;
-  int skip_ac_start;
-  int auto_sp; // cursor position right after an automatic space, if untouched since
-
-  bool swiping;
-  uint8_t swipe_others;
-  char swipe_keys[KB_SWIPE_KEYS_MAX];
-  uint8_t swipe_x[KB_SWIPE_PTS];
-  uint8_t swipe_y[KB_SWIPE_PTS];
-  uint8_t swipe_pts;
-  GPoint trail[KB_TRAIL_POINTS];
-  uint8_t trail_count;
 };
 
 typedef KeyboardLayer Keyboard;
@@ -153,7 +122,7 @@ static void prv_dirty(Keyboard *k) {
 // Text, in a field of wrapped lines
 
 static GFont prv_text_font(void) {
-  return fonts_get_system_font(FONT_KEY_GOTHIC_18);
+  return fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
 }
 
 static int prv_text_next_char(const char *text, int pos) {
@@ -283,21 +252,7 @@ static void prv_changed(Keyboard *k) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Word suggestions and autocorrect
-
-static void prv_clear_strip(Keyboard *k) {
-  memset(k->sugg, 0, sizeof(k->sugg));
-}
-
-// Copies the word draft[start, cursor) to typed, and its lowercase form to lower
-static void prv_copy_word(const Keyboard *k, size_t start, char *typed, char *lower) {
-  size_t length = k->cursor - start;
-  memcpy(typed, k->draft + start, length);
-  typed[length] = '\0';
-  for (size_t i = 0; i <= length; i++) {
-    lower[i] = (typed[i] >= 'A' && typed[i] <= 'Z') ? (char)(typed[i] - 'A' + 'a') : typed[i];
-  }
-}
+// Changes to the text
 
 static void prv_copy_cstr(char *dest, size_t size, const char *src) {
   if (size == 0) {
@@ -307,25 +262,6 @@ static void prv_copy_cstr(char *dest, size_t size, const char *src) {
   dest[size - 1] = '\0';
 }
 
-// Completions for the word being typed
-static void prv_refresh_strip(Keyboard *k) {
-  prv_clear_strip(k);
-  size_t start;
-  if (!k->words_ready || !kb_text_word_before_cursor(k->draft, k->cursor, &start)) {
-    return;
-  }
-  char typed[KB_WORD_MAX];
-  char prefix[KB_WORD_MAX];
-  prv_copy_word(k, start, typed, prefix);
-  char found[KB_SUGGESTIONS][KB_WORD_MAX];
-  int count = kb_words_complete(prefix, found, KB_SUGGESTIONS);
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    prv_copy_cstr(k->sugg[i], KB_WORD_MAX, found[i]);
-    kb_text_match_case(typed, k->sugg[i]);
-  }
-}
-
-// The text changed in a way that is not an autocorrect or a swipe
 static void prv_layout_changed(Keyboard *k) {
   prv_wrap(k);
   prv_update_cursor_view(k);
@@ -334,23 +270,16 @@ static void prv_layout_changed(Keyboard *k) {
 }
 
 static void prv_edited(Keyboard *k) {
-  k->auto_sp = -1;
-  k->strip_mode = KbStripWords;
   prv_layout_changed(k);
   prv_changed(k);
 }
 
 static void prv_draft_changed(Keyboard *k) {
   prv_edited(k);
-  prv_refresh_strip(k);
 }
 
-// The cursor moved without an edit. The strip is refreshed once the finger lifts.
+// The cursor moved without an edit.
 static void prv_cursor_moved(Keyboard *k) {
-  k->auto_sp = -1;
-  k->skip_ac_start = -1;
-  k->strip_mode = KbStripWords;
-  prv_clear_strip(k);
   prv_update_cursor_view(k);
   prv_update_auto_shift(k);
   prv_dirty(k);
@@ -384,16 +313,6 @@ static bool prv_insert(Keyboard *k, const char *text) {
   return true;
 }
 
-// Punctuation typed right after an automatic space takes the space back
-static void prv_take_back_space(Keyboard *k, char ch) {
-  int pos = k->cursor;
-  if (pos > 0 && pos == k->auto_sp && k->draft[pos - 1] == ' ' && strchr(".,!?;:)'\"", ch) &&
-      prv_replace(k, (size_t)(pos - 1), 1, "")) {
-    k->cursor = (uint16_t)(pos - 1);
-    k->skip_ac_start = k->rep_start; // the word before it was entered on purpose
-  }
-}
-
 // Wristrix: a character as UTF-8
 static void prv_utf8(char ch, char out[3]) {
   const uint8_t c = (uint8_t)ch;
@@ -403,7 +322,6 @@ static void prv_utf8(char ch, char out[3]) {
 }
 
 static void prv_type_char(Keyboard *k, char ch) {
-  prv_take_back_space(k, ch);
   if (!k->symbols && k->shift && ch >= 'a' && ch <= 'z') {
     ch = (char)(ch - 'a' + 'A');
   }
@@ -419,110 +337,24 @@ static void prv_type_char(Keyboard *k, char ch) {
   prv_draft_changed(k);
 }
 
-// Corrects the word before the cursor (case kept: Teh -> The, TEH -> THE, i'm -> I'm). Returns
-// true when the text changed; the original goes in the first strip slot, where a tap undoes the
-// correction.
-static bool prv_autocorrect_word(Keyboard *k, size_t start) {
-  char typed[KB_WORD_MAX];
-  char lower[KB_WORD_MAX];
-  char fixed[KB_WORD_MAX];
-  prv_copy_word(k, start, typed, lower);
-  if (k->words_ready && kb_words_correct(lower, fixed, sizeof(fixed))) {
-    kb_text_match_case(typed, fixed);
-  } else {
-    prv_copy_cstr(fixed, sizeof(fixed), typed);
-  }
-  kb_text_capitalise_i(fixed);
-  size_t length = k->cursor - start;
-  if (strcmp(fixed, typed) == 0 || !prv_replace(k, start, length, fixed)) {
-    return false;
-  }
-  prv_clear_strip(k);
-  prv_copy_cstr(k->sugg[0], KB_WORD_MAX, typed);
-  k->rep_start = (uint16_t)start;
-  k->rep_len = (uint16_t)strlen(fixed);
-  k->cursor = (uint16_t)(start + k->rep_len);
-  return true;
-}
-
-// Types a character that ends a word, autocorrecting that word first
+// Types a character that ends a word
 static void prv_type_terminator(Keyboard *k, char ch) {
   if (ch == ' ' && kb_text_double_space(k->draft, k->capacity, k->cursor)) {
     k->cursor++;
     prv_draft_changed(k);
     return;
   }
-  prv_take_back_space(k, ch);
-  size_t start;
-  bool corrected = k->words_ready && kb_text_word_before_cursor(k->draft, k->cursor, &start) &&
-                   (int)start != k->skip_ac_start && prv_autocorrect_word(k, start);
-  k->skip_ac_start = -1;
   char text[2] = {ch, '\0'};
   prv_insert(k, text);
   prv_edited(k);
-  if (corrected) {
-    k->strip_mode = KbStripUndo; // backspace undoes it as well
-  } else {
-    prv_refresh_strip(k);
-  }
 }
 
-// Puts a space after the word just entered (or steps over the one already there)
-static void prv_auto_space(Keyboard *k) {
-  if (k->draft[k->cursor] == ' ') {
-    k->cursor++;
-  } else {
-    prv_insert(k, " ");
-  }
-}
-
-// Tap on a strip slot: replace the word (or the swiped word) and add a space. In Undo mode slot 0
-// puts the original word back and leaves the text after it.
-static void prv_apply_suggestion(Keyboard *k, int slot) {
-  if (!k->sugg[slot][0] || (k->strip_mode == KbStripUndo && slot > 0)) {
-    return;
-  }
-  size_t start;
-  size_t old_len;
-  if (k->strip_mode != KbStripWords) {
-    start = k->rep_start;
-    old_len = k->rep_len;
-  } else if (kb_text_word_before_cursor(k->draft, k->cursor, &start)) {
-    old_len = k->cursor - start;
-  } else {
-    return;
-  }
-  if (!prv_replace(k, start, old_len, k->sugg[slot])) {
-    return;
-  }
-  size_t end = start + strlen(k->sugg[slot]);
-  bool undo = k->strip_mode == KbStripUndo;
-  if (undo) {
-    k->cursor = (uint16_t)(k->cursor + end - (start + old_len));
-    k->skip_ac_start = (int)start; // do not correct this word again
-  } else {
-    k->cursor = (uint16_t)end;
-    prv_auto_space(k);
-    k->rep_start = (uint16_t)start;
-  }
-  prv_draft_changed(k);
-  if (!undo) {
-    k->auto_sp = k->cursor;
-  }
-}
-
-// Deletes one whole character, including multi-byte UTF-8. Right after an autocorrect it first
-// puts the original word back.
+// Deletes one whole character, including multi-byte UTF-8
 static void prv_delete(Keyboard *k) {
-  if (k->strip_mode == KbStripUndo) {
-    prv_apply_suggestion(k, 0);
-  }
   if (k->cursor == 0) {
     return;
   }
-  // Right after a swipe: the whole word and its space
-  size_t start =
-      k->strip_mode == KbStripSwipe ? k->rep_start : kb_text_prev_char(k->draft, k->cursor);
+  size_t start = kb_text_prev_char(k->draft, k->cursor);
   prv_replace(k, start, k->cursor - start, "");
   k->cursor = (uint16_t)start;
   prv_draft_changed(k);
@@ -542,44 +374,6 @@ static void prv_delete_word(Keyboard *k) {
   prv_draft_changed(k);
 }
 
-// Inserts the best swiped word (a space first when the text before it needs one, and one after
-// it) and offers the alternatives in the strip.
-static void prv_commit_swipe(Keyboard *k) {
-  char found[KB_SUGGESTIONS][KB_WORD_MAX];
-  int count = k->words_ready ? kb_words_swipe(k->swipe_keys, k->swipe_x, k->swipe_y, k->swipe_pts,
-                                              found, KB_SUGGESTIONS)
-                             : 0;
-  if (count <= 0) {
-    vibes_short_pulse();
-    return;
-  }
-  const char *style = k->caps_lock ? "AA" : (k->shift && !k->symbols) ? "A" : "a";
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    kb_text_match_case(style, found[i]);
-    kb_text_capitalise_i(found[i]);
-  }
-  char previous = k->cursor > 0 ? k->draft[k->cursor - 1] : ' ';
-  if (previous != ' ' && previous != '\n' && previous != '(' && !prv_insert(k, " ")) {
-    return;
-  }
-  k->rep_start = k->cursor;
-  k->rep_len = (uint16_t)strlen(found[0]);
-  if (!prv_insert(k, found[0])) {
-    return;
-  }
-  prv_auto_space(k);
-  if (!k->caps_lock) {
-    k->shift = false;
-  }
-  prv_edited(k);
-  k->auto_sp = k->cursor;
-  k->strip_mode = KbStripSwipe;
-  prv_clear_strip(k);
-  for (int i = 0; i < count && i < KB_SUGGESTIONS; i++) {
-    prv_copy_cstr(k->sugg[i], KB_WORD_MAX, found[i]);
-  }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Keys
 
@@ -587,7 +381,7 @@ static const char *const *prv_rows(const Keyboard *k) {
   if (!k->symbols) {
     return k->config.german ? KB_ALPHA_DE : KB_ALPHA;
   }
-  return k->shift ? KB_SYMBOLS_2 : k->config.german ? KB_SYMBOLS_DE : KB_SYMBOLS;
+  return k->shift ? KB_SYMBOLS_2 : KB_SYMBOLS;
 }
 
 // The character a key types, or 0 for a key that is not one
@@ -611,15 +405,6 @@ static bool prv_hit_is(const Keyboard *k, KbHit hit, KbKind kind) {
   return key && key->kind == kind;
 }
 
-static bool prv_is_swipe_letter(const Keyboard *k, KbHit hit) {
-  const KbKey *key = prv_hit_key(k, hit);
-  if (!key || k->symbols) {
-    return false;
-  }
-  char ch = prv_key_char(k, key, hit.row);
-  return ch >= 'a' && ch <= 'z';
-}
-
 static void prv_cancel_timer(AppTimer **timer) {
   if (*timer) {
     app_timer_cancel(*timer);
@@ -632,11 +417,6 @@ static void prv_reset_press(Keyboard *k) {
   k->repeats = 0;
   k->press_active = false;
   k->pressed = (KbHit){KbTargetNone, -1, -1};
-  k->swiping = false;
-  k->swipe_others = 0;
-  k->swipe_keys[0] = '\0';
-  k->swipe_pts = 0;
-  k->trail_count = 0;
   k->dragging = false;
   k->field_scroll = false;
 }
@@ -691,10 +471,6 @@ static void prv_send(Keyboard *k) {
 }
 
 static void prv_activate(Keyboard *k, KbHit hit) {
-  if (hit.target == KbTargetSuggestion) {
-    prv_apply_suggestion(k, hit.index);
-    return;
-  }
   const KbKey *key = prv_hit_key(k, hit);
   if (!key) {
     return;
@@ -761,8 +537,8 @@ static void prv_draw_key(Keyboard *k, GContext *ctx, GRect rect, const char *lab
   graphics_fill_rect(ctx, rect, 3, GCornersAll);
   graphics_context_set_text_color(ctx, text);
   bool word = strlen(label) > 1 && (uint8_t)label[0] < 0x80;
-  GFont font = fonts_get_system_font(word ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD);
-  int text_y = rect.origin.y + (word ? 2 : -2);
+  GFont font = fonts_get_system_font(word ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_24_BOLD);
+  int text_y = rect.origin.y + rect.size.h / 2 - (word ? 11 : 18);
   graphics_draw_text(ctx, label, font, GRect(rect.origin.x, text_y, rect.size.w, rect.size.h),
                      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
@@ -989,30 +765,6 @@ static void prv_draw_field(Keyboard *k, GContext *ctx) {
                 k->accent);
 }
 
-// Three suggestion slots between the field and the keys. An accent first slot marks the
-// autocorrect undo (original word) or the swiped word.
-static void prv_draw_strip(Keyboard *k, GContext *ctx) {
-  for (int slot = 0; slot < KB_SUGGESTIONS; slot++) {
-    if (k->sugg[slot][0]) {
-      bool pressed =
-          k->press_active && k->pressed.target == KbTargetSuggestion && k->pressed.index == slot;
-      prv_draw_key(k, ctx, prv_grect(kb_layout_strip_slot(&k->layout, slot)), k->sugg[slot],
-                   pressed, false, slot == 0 && k->strip_mode != KbStripWords);
-    }
-  }
-}
-
-// Fading trail of a swipe: thin and pale where it started, thick near the finger
-static void prv_draw_trail(Keyboard *k, GContext *ctx) {
-  for (int i = 1; i < k->trail_count; i++) {
-    graphics_context_set_stroke_color(ctx,
-                                      i * 2 > k->trail_count ? k->accent : GColorVividCerulean);
-    graphics_context_set_stroke_width(ctx, 2 + (i * 3) / k->trail_count);
-    graphics_draw_line(ctx, k->trail[i - 1], k->trail[i]);
-  }
-  graphics_context_set_stroke_width(ctx, 1);
-}
-
 static void prv_draw(Layer *layer, GContext *ctx) {
   Keyboard *k = *(Keyboard **)layer_get_data(layer);
   GRect bounds = layer_get_bounds(layer);
@@ -1033,7 +785,6 @@ static void prv_draw(Layer *layer, GContext *ctx) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
   }
   prv_draw_field(k, ctx);
-  prv_draw_strip(k, ctx);
 
   char label[8];
   for (int r = 0; r < k->layout.row_count; r++) {
@@ -1065,9 +816,6 @@ static void prv_draw(Layer *layer, GContext *ctx) {
   if (pressed && pressed->kind == KbKindChar) {
     prv_draw_key_preview(k, ctx, prv_grect(pressed->rect),
                          prv_key_char(k, pressed, k->pressed.row));
-  }
-  if (k->swiping) {
-    prv_draw_trail(k, ctx);
   }
 }
 
@@ -1135,72 +883,6 @@ static void prv_space_drag(Keyboard *k, int x) {
   prv_cursor_moved(k);
 }
 
-// Records a finger position for the word engine, in its units
-static void prv_swipe_add_point(Keyboard *k, GPoint point) {
-  int x;
-  int y;
-  kb_layout_word_point(&k->layout, point.x, point.y, &x, &y);
-  int n = k->swipe_pts;
-  if (n > 0) {
-    int dx = x - k->swipe_x[n - 1];
-    int dy = y - k->swipe_y[n - 1];
-    if (dx * dx + dy * dy < 16) {
-      return; // under a quarter key from the last point
-    }
-    if (n == KB_SWIPE_PTS) {
-      n--; // full: keep the latest point, so the end of the swipe is never lost
-    }
-  }
-  k->swipe_x[n] = (uint8_t)x;
-  k->swipe_y[n] = (uint8_t)y;
-  k->swipe_pts = (uint8_t)(n + 1);
-}
-
-// Follows a drag that started on a letter: every letter key it crosses joins the swipe path, and
-// crossing KB_SWIPE_OTHER_KEYS other letters makes it a swipe rather than a slide to a
-// neighbouring key. Samples between two touch events so a fast drag does not skip keys.
-static void prv_swipe_track(Keyboard *k, GPoint point) {
-  GPoint from = k->last_point;
-  int steps = (KB_MAX(abs(point.x - from.x), abs(point.y - from.y)) / KB_SWIPE_SAMPLE_PX) + 1;
-  for (int i = 1; i <= steps; i++) {
-    GPoint sample = GPoint(from.x + ((point.x - from.x) * i) / steps,
-                           from.y + ((point.y - from.y) * i) / steps);
-    KbHit hit = kb_layout_hit(&k->layout, sample.x, sample.y);
-    prv_swipe_add_point(k, sample);
-    size_t used = strlen(k->swipe_keys);
-    if (!prv_is_swipe_letter(k, hit)) {
-      continue;
-    }
-    char ch = prv_key_char(k, prv_hit_key(k, hit), hit.row);
-    if (ch == k->swipe_keys[used - 1]) {
-      continue;
-    }
-    if (used + 1 >= sizeof(k->swipe_keys)) {
-      used--; // full: keep the latest key, so the end of the swipe is never lost
-    }
-    k->swipe_others += strchr(k->swipe_keys, ch) == NULL; // a key not crossed before
-    k->swipe_keys[used] = ch;
-    k->swipe_keys[used + 1] = '\0';
-  }
-  if (k->words_ready && !k->swiping && k->swipe_others >= KB_SWIPE_OTHER_KEYS) {
-    k->swiping = true;
-    k->pressed = (KbHit){KbTargetNone, -1, -1}; // no key preview while swiping
-  }
-  k->last_point = point;
-  GPoint last = k->trail[k->trail_count - 1];
-  if (abs(point.x - last.x) + abs(point.y - last.y) < 3) {
-    return;
-  }
-  if (k->trail_count == KB_TRAIL_POINTS) {
-    memmove(k->trail, k->trail + 1, (KB_TRAIL_POINTS - 1) * sizeof(GPoint));
-    k->trail_count--;
-  }
-  k->trail[k->trail_count++] = point;
-  if (k->swiping) {
-    prv_dirty(k);
-  }
-}
-
 // Slide to correct: the highlight follows the finger onto a neighbouring key, but only once it
 // is clearly inside it, so a rolling fingertip does not flip keys.
 static void prv_slide(Keyboard *k, GPoint point, KbHit hit) {
@@ -1228,13 +910,6 @@ static void prv_touch_down(Keyboard *k, GPoint point, KbHit hit) {
     k->drag_anchor = point.y; // a tap places the cursor on lift, a drag moves or scrolls
   } else if (prv_hit_is(k, hit, KbKindSpace)) {
     k->drag_anchor = point.x;
-  } else if (prv_is_swipe_letter(k, hit)) {
-    k->swipe_keys[0] = prv_key_char(k, prv_hit_key(k, hit), hit.row);
-    k->swipe_keys[1] = '\0';
-    k->swipe_pts = 0;
-    prv_swipe_add_point(k, point);
-    k->trail[0] = point;
-    k->trail_count = 1;
   }
   prv_dirty(k);
 }
@@ -1265,32 +940,24 @@ static void prv_touch_move(Keyboard *k, GPoint point, KbHit hit) {
     if (k->dragging) {
       prv_space_drag(k, point.x);
     }
-  } else if (k->swipe_keys[0]) {
-    prv_swipe_track(k, point);
-    if (!k->swiping) {
-      prv_slide(k, point, hit);
-    }
+  } else if (prv_hit_is(k, k->pressed, KbKindChar)) {
+    prv_slide(k, point, hit);
   }
 }
 
 static void prv_touch_up(Keyboard *k, GPoint point, KbHit hit) {
   bool was_active = k->press_active;
   KbHit pressed = k->pressed;
-  bool swiped = k->swiping;
   bool dragged = k->dragging;
-  if (swiped) {
-    prv_commit_swipe(k); // before the reset, which forgets the path
-  }
   prv_reset_press(k);
-  if (was_active && !swiped) {
+  if (was_active) {
     bool on_field = pressed.target == KbTargetField;
     bool on_space = prv_hit_is(k, pressed, KbKindSpace);
     if (on_field && !dragged) {
       prv_set_cursor_from_point(k, point);
     }
     if (on_field || (on_space && dragged)) {
-      prv_refresh_strip(k);
-    } else if (prv_hit_is(k, pressed, KbKindChar)
+      } else if (prv_hit_is(k, pressed, KbKindChar)
                    ? prv_hit_is(k, hit, KbKindChar)
                    : (!prv_hit_is(k, pressed, KbKindDelete) && prv_hit_equal(hit, pressed))) {
       prv_activate(k, pressed); // a key commits where the highlight is, not where the finger lifted
@@ -1392,7 +1059,6 @@ static void prv_step_word(Keyboard *k, int dir) {
 static void prv_button_moved(Keyboard *k, uint16_t before) {
   if (k->cursor != before) {
     prv_cursor_moved(k);
-    prv_refresh_strip(k);
   }
 }
 
@@ -1450,9 +1116,6 @@ static void prv_free(Keyboard *k) {
   prv_reset_press(k);
   prv_cancel_timer(&k->shift_timer);
   prv_cancel_timer(&k->button_timer);
-  if (k->words_ready) {
-    kb_words_deinit();
-  }
   layer_destroy(k->moon);
   layer_destroy(k->layer);
   kb_free(k->draft);
@@ -1497,20 +1160,13 @@ KeyboardLayer *keyboard_layer_create(GRect bounds, KeyboardLayerStyle style,
                 config->send_label ? config->send_label : "send");
   k->line_count = 1;
   k->visible_lines = 1;
-  k->skip_ac_start = -1;
-  k->auto_sp = -1;
   k->pressed = (KbHit){KbTargetNone, -1, -1};
   if (k->draft) {
     prv_set_text(k, config->initial_text);
     kb_layout_compute(&k->layout, bounds.size.w, bounds.size.h, KB_ROUND, !k->full);
     prv_wrap(k);
     prv_update_cursor_view(k);
-    if (!config->german) {
-      kb_words_init();
-      k->words_ready = true;
-    }
     prv_update_auto_shift(k);
-    prv_refresh_strip(k);
     k->layer = prv_create_layer(bounds, k, prv_draw);
   }
   if (k->layer && k->layout.round) {

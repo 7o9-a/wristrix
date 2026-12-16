@@ -27,54 +27,6 @@ bool kb_text_sentence_start(const char *text, size_t cursor) {
   return last == '.' || last == '!' || last == '?';
 }
 
-bool kb_text_word_before_cursor(const char *text, size_t cursor, size_t *start) {
-  size_t end = cursor;
-  char after = text[end];
-  if (kb_is_letter(after) || after == '\'' || (unsigned char)after >= 0x80) {
-    return false;
-  }
-  size_t first = end;
-  while (first > 0 && (kb_is_letter(text[first - 1]) || text[first - 1] == '\'')) {
-    first--;
-  }
-  while (first < end && text[first] == '\'') {
-    first++; // an opening quote is not part of the word
-  }
-  if (first == end || end - first >= KB_WORD_MAX) {
-    return false;
-  }
-  char before = first > 0 ? text[first - 1] : ' ';
-  if ((before >= '0' && before <= '9') || (unsigned char)before >= 0x80) {
-    return false;
-  }
-  *start = first;
-  return true;
-}
-
-void kb_text_match_case(const char *typed, char *word) {
-  int letters = 0;
-  int upper = 0;
-  for (const char *c = typed; *c; c++) {
-    if (kb_is_letter(*c)) {
-      letters++;
-      upper += *c <= 'Z';
-    }
-  }
-  bool all_caps = letters >= 2 && upper == letters;
-  bool first_cap = typed[0] >= 'A' && typed[0] <= 'Z';
-  for (char *c = word; *c; c++) {
-    if ((all_caps || (first_cap && c == word)) && *c >= 'a' && *c <= 'z') {
-      *c = (char)(*c - 'a' + 'A');
-    }
-  }
-}
-
-void kb_text_capitalise_i(char *word) {
-  if (word[0] == 'i' && (word[1] == '\0' || word[1] == '\'')) {
-    word[0] = 'I';
-  }
-}
-
 static bool prv_is_continuation(char c) {
   return ((unsigned char)c & 0xc0) == 0x80;
 }

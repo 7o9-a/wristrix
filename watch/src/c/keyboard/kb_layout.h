@@ -44,7 +44,6 @@ typedef struct KbLayout {
   bool round;
   uint8_t row_count;
   KbRow rows[KB_MAX_ROWS];
-  KbRect strip;             // the three suggestions, over the keys
   int16_t field_x, field_w; // the text field's span, the same for every number of lines
   int16_t field_bottom;     // the field grows up from here
   uint8_t field_max_lines;
@@ -57,20 +56,18 @@ typedef struct KbLayout {
 
 #define KB_LINE_H    20
 #define KB_FIELD_PAD 2
-#define KB_STRIP_H   22
 #define KB_FIELD_GAP 3 // above the field, where the keyboard's colour begins
 
 typedef enum KbTarget {
   KbTargetNone,
   KbTargetKey,
-  KbTargetSuggestion,
   KbTargetField,
 } KbTarget;
 
 typedef struct KbHit {
   uint8_t target; // KbTarget
   int8_t row;     // KbTargetKey
-  int8_t index;   // KbTargetKey: the key in its row; KbTargetSuggestion: the slot
+  int8_t index;   // KbTargetKey: the key in its row
 } KbHit;
 
 //! Lays the keys out for a screen. Round screens get the round layout. An overlay is the keyboard
@@ -84,19 +81,11 @@ KbRect kb_layout_field(const KbLayout *layout, int lines);
 //! The top of everything the keyboard draws, when the text field has this many lines
 int kb_layout_top(const KbLayout *layout, int lines);
 
-//! The slot's rect in the suggestion strip
-KbRect kb_layout_strip_slot(const KbLayout *layout, int slot);
-
 const KbKey *kb_layout_key(const KbLayout *layout, int row, int index);
 
 //! What a touch at (x, y) is on. Keys take the nearest column of their row, so there are no dead
 //! spots between them.
 KbHit kb_layout_hit(const KbLayout *layout, int x, int y);
-
-//! A touch in the units the word engine reads: x is 8 to a half key across the ten letters of
-//! the top row, y 16 to a row of letters. The staggered rows of a QWERTY keyboard are put back,
-//! whatever the layout does to them.
-void kb_layout_word_point(const KbLayout *layout, int x, int y, int *wx, int *wy);
 
 //! The span of the circle's width over rows y0..y1, shrunk by inset
 void kb_layout_chord(int width, int height, int y0, int y1, int inset, int *x, int *w);

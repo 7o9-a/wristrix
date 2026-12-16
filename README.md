@@ -136,11 +136,11 @@ A chat shows up to 20 of its last messages (12 on the Pebble 2 Duo), fewer if th
 message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
 screen. In the reply menu, too, a double tap chooses.
 
-Watches with a touchscreen have a keyboard (*Type* in the reply menu). In English it suggests and corrects words, and you can
-swipe from letter to letter. In German it has umlauts on the 123 page, but no suggestions. Back keeps what you have typed.
+Watches with a touchscreen have a keyboard (*Type* in the reply menu), with umlauts on the 123 page. Slide the finger to
+correct a miss: a key counts when you let go. Back keeps what you have typed.
 
 A dot marks unread messages, in the list of chats and inside a chat. In an open chat the dots stay, so that you can see what
-is new; they are gone the next time you open it. On the Pebble Round 2 your own messages have a band along the edge of the screen.
+is new; they are gone the next time you open it. On the Pebble Round 2 messages are bubbles, your own on the right.
 
 Formatting is shown as in other Matrix apps: bold, italic, struck out, links, lists, quotes and code. Spoilers stay hidden.
 
@@ -227,5 +227,4 @@ has the address of that bridge in it.
 Update the bridge before the watch app goes to the store: a new watch app may need something that older bridges don't have.
 
 Licence: AGPL-3.0, because the Matrix engine ([gomuks](https://github.com/gomuks/gomuks)) is. The keyboard is [pebble-keyboard](https://github.com/TomBolger/pebble-keyboard)
-by Tom Bolger (Apache-2.0), with a word list from [wordfreq](https://github.com/rspeer/wordfreq) by Robyn Speer et al.
-(CC BY-SA 4.0).
+by Tom Bolger (Apache-2.0).

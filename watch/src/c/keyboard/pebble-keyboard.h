@@ -7,10 +7,8 @@
 //! An on-screen touch keyboard, with a text field above the keys: in a window of its own, or as
 //! a layer in the app's own window, which fills it or leaves the app the top of the screen.
 //!
-//! Qwerty letters, shift and caps lock, number and symbol pages, a suggestion strip, autocorrect
-//! and swipe typing, from an English word list of about 22,000 words kept in a resource. Keys
-//! commit on lift-off, so sliding the finger corrects a miss. A drag along the space bar, or in
-//! the text, moves the cursor.
+//! Qwerty letters, shift and caps lock, number and symbol pages. Keys commit on lift-off, so sliding
+//! the finger corrects a miss. A drag along the space bar, or in the text, moves the cursor.
 //!
 //! Round watches get a layout that follows the circle: each row is as wide as the screen is at
 //! its height, shift sits with 123, comma, period and send, and the space bar is a half moon at
@@ -77,7 +75,7 @@ typedef struct KeyboardConfig {
   GColor accent;
   //! Do not capitalise the first letter of the text and of each sentence, as when editing
   bool no_auto_shift;
-  //! Wristrix: QWERTZ, umlauts on the 123 page, and nothing that needs the English word list
+  //! Wristrix: QWERTZ
   bool german;
   KeyboardSubmitCallback on_submit;
   KeyboardCancelCallback on_cancel;
@@ -110,8 +108,8 @@ typedef enum KeyboardLayerStyle {
   //! The whole window, laid out as the keyboard window is, title included: for an app that shows
   //! the keyboard full screen in a window of its own making
   KeyboardLayerStyleFull,
-  //! Over the lower part of the window, with shorter rows and no title: the field, the
-  //! suggestions and the keys at the bottom, and above keyboard_layer_get_top() the app's content,
+  //! Over the lower part of the window, with shorter rows and no title: the field
+  //! and the keys at the bottom, and above keyboard_layer_get_top() the app's content,
   //! still visible
   KeyboardLayerStyleOverlay,
 } KeyboardLayerStyle;
@@ -126,7 +124,7 @@ KeyboardLayer *keyboard_layer_create(GRect window_bounds, KeyboardLayerStyle sty
 void keyboard_layer_destroy(KeyboardLayer *keyboard);
 
 //! The layer to add to the window's root layer. It is as big as the window, so that the key under
-//! the finger and a swipe can reach above the keys, but an overlay draws nothing above its top.
+//! the finger can reach above the keys, but an overlay draws nothing above its top.
 Layer *keyboard_layer_get_layer(KeyboardLayer *keyboard);
 
 //! The top of the keyboard in the window: everything above is the app's. An overlay's moves when

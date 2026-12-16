@@ -38,20 +38,20 @@ const Colours *colours(void) {
 
 #if defined(PBL_COLOR)
 // The accent colours of the system (Settings > Themes), after our own green. With each a lighter one that
-// goes with dark, and a darker one that can be read on white.
+// goes with dark, a darker one that can be read on white, and one for lines that can be seen on black and white.
 // The system keeps the wearer's choice from apps: they get black. So that is a setting.
-static const uint8_t s_accents[][3] = {
-  {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
-  {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8},
-  {GColorChromeYellowARGB8, GColorPastelYellowARGB8, GColorWindsorTanARGB8},
-  {GColorYellowARGB8, GColorPastelYellowARGB8, GColorArmyGreenARGB8},
-  {GColorGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
-  {GColorCyanARGB8, GColorCelesteARGB8, GColorMidnightGreenARGB8},
-  {GColorVividCeruleanARGB8, GColorCelesteARGB8, GColorCobaltBlueARGB8},
-  {GColorBabyBlueEyesARGB8, GColorBabyBlueEyesARGB8, GColorDukeBlueARGB8},
-  {GColorLavenderIndigoARGB8, GColorRichBrilliantLavenderARGB8, GColorIndigoARGB8},
-  {GColorShockingPinkARGB8, GColorRichBrilliantLavenderARGB8, GColorPurpleARGB8},
-  {GColorBrilliantRoseARGB8, GColorMelonARGB8, GColorJazzberryJamARGB8},
+static const uint8_t s_accents[][4] = {
+  {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8, GColorJaegerGreenARGB8},
+  {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8, GColorSunsetOrangeARGB8},
+  {GColorChromeYellowARGB8, GColorPastelYellowARGB8, GColorWindsorTanARGB8, GColorChromeYellowARGB8},
+  {GColorYellowARGB8, GColorPastelYellowARGB8, GColorArmyGreenARGB8, GColorLimerickARGB8},
+  {GColorGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8, GColorIslamicGreenARGB8},
+  {GColorCyanARGB8, GColorCelesteARGB8, GColorMidnightGreenARGB8, GColorTiffanyBlueARGB8},
+  {GColorVividCeruleanARGB8, GColorCelesteARGB8, GColorCobaltBlueARGB8, GColorVividCeruleanARGB8},
+  {GColorBabyBlueEyesARGB8, GColorBabyBlueEyesARGB8, GColorDukeBlueARGB8, GColorVeryLightBlueARGB8},
+  {GColorLavenderIndigoARGB8, GColorRichBrilliantLavenderARGB8, GColorIndigoARGB8, GColorLavenderIndigoARGB8},
+  {GColorShockingPinkARGB8, GColorRichBrilliantLavenderARGB8, GColorPurpleARGB8, GColorShockingPinkARGB8},
+  {GColorBrilliantRoseARGB8, GColorMelonARGB8, GColorJazzberryJamARGB8, GColorBrilliantRoseARGB8},
 };
 #endif
 
@@ -158,11 +158,12 @@ static void prv_mix(void) {
     .back = night ? GColorBlack : GColorWhite, .text = night ? GColorWhite : GColorBlack,
     .soft = night ? dark : light, .on_soft = night ? GColorWhite : dark,
     .mark = night || !s_colour ? accent : dark,
+    .mine = night ? light : dark, .theirs = (GColor){.argb = s_accents[s_colour][3]},
     .name = night ? light : dark, .grey = night ? GColorLightGray : GColorDarkGray, .line = night ? GColorDarkGray : GColorLightGray,
   };
 #else
   s_colours = (Colours){.accent = GColorBlack, .on_accent = GColorWhite, .back = GColorWhite, .text = GColorBlack, .soft = GColorWhite,
-                        .on_soft = GColorBlack, .mark = GColorBlack, .name = GColorBlack, .grey = GColorBlack, .line = GColorLightGray};
+                        .on_soft = GColorBlack, .mark = GColorBlack, .mine = GColorBlack, .theirs = GColorBlack, .name = GColorBlack, .grey = GColorBlack, .line = GColorLightGray};
 #endif
 }
 
@@ -237,6 +238,16 @@ int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom) {
 #endif
 }
 
+// How much shorter a row is than the widest one, this far from the top of a shape with round corners
+int16_t round_corner(int16_t radius, int16_t row) {
+#if defined(PBL_ROUND)
+  const int32_t up = 2 * (radius - row) - 1;  // twice, to measure in the middle of the row
+  return radius - (prv_sqrt(4 * radius * radius - up * up) + 1) / 2;
+#else
+  return 0;
+#endif
+}
+
 int16_t round_inset(int16_t top, int16_t bottom) {
   return round_inset_in(0, top, bottom);
 }
@@ -259,11 +270,13 @@ int16_t look_row_height(bool sub, bool selected) {
   return l->title_h + (sub && PBL_IF_ROUND_ELSE(selected, true) ? l->sub_h : 0) + PBL_IF_ROUND_ELSE(selected ? 18 : 10, 6);
 }
 
-// The dot for something unread, in front of a line of text. Returns where the text goes then.
+// The dot for something unread, in front of a line of text. Returns where the text goes then, and only that without ctx.
 GRect look_draw_dot(GContext *ctx, GRect line, int16_t line_h, GColor dot) {
   const int r = BIG && line_h >= 24 ? 5 : 4, room = 2 * r + 5;
-  graphics_context_set_fill_color(ctx, dot);
-  graphics_fill_circle(ctx, GPoint(line.origin.x + r, line.origin.y + line_h * 5 / 8), r);
+  if (ctx) {
+    graphics_context_set_fill_color(ctx, dot);
+    graphics_fill_circle(ctx, GPoint(line.origin.x + r, line.origin.y + line_h * 5 / 8), r);
+  }
   line.origin.x += room;
   line.size.w -= room;
   return line;

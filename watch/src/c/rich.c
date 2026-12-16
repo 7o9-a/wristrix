@@ -249,7 +249,7 @@ static void prv_draw_line(const Canvas *c, const Measured *m, int from, int to, 
 }
 
 // Goes through the lines of a text and draws them if there is a canvas. Returns where it ends.
-static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine line, const Canvas *canvas) {
+static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine line, const Canvas *canvas, int16_t *slack, int16_t *end) {
   int16_t hang = 0;
   for (int i = 0; i < m->count;) {
     const Word *first = &m->words[i];
@@ -294,6 +294,12 @@ static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine 
       }
       break;
     }
+    if (slack && room - x < *slack) {
+      *slack = room - x;
+    }
+    if (end && box.origin.x + indent + x > *end) {
+      *end = box.origin.x + indent + x;
+    }
     if (canvas && box.origin.y + canvas->off < canvas->bottom && box.origin.y + line_h + 6 + canvas->off > canvas->top) {
       prv_draw_line(canvas, m, i, to, line, left, box.origin.y);
     }
@@ -305,7 +311,16 @@ static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine 
 
 int16_t rich_height(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line) {
   const Measured *m = prv_measure(text, font);
-  return m ? prv_lines(m, line_h, y, line, NULL) - y : line_h;
+  return m ? prv_lines(m, line_h, y, line, NULL, NULL, NULL) - y : line_h;
+}
+
+void rich_extent(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t *slack, int16_t *end) {
+  const Measured *m = prv_measure(text, font);
+  *slack = PBL_DISPLAY_WIDTH;
+  *end = 0;
+  if (m) {
+    prv_lines(m, line_h, y, line, NULL, slack, end);
+  }
 }
 
 void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t top, int16_t bottom) {
@@ -313,6 +328,6 @@ void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *
   if (m) {
     const Canvas canvas = {.ctx = ctx, .font = fonts_get_system_font(font), .line_h = line_h,
                            .off = layer_convert_point_to_screen(layer, GPointZero).y, .top = top, .bottom = bottom};
-    prv_lines(m, line_h, y, line, &canvas);
+    prv_lines(m, line_h, y, line, &canvas, NULL, NULL);
   }
 }

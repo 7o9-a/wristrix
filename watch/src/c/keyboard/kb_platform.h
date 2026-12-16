@@ -18,11 +18,8 @@
 #if defined(KEYBOARD_HOST)
 
 #define KB_SUPPORTED   0
-#define KB_HAS_WORDS   1
 #define kb_alloc(size) malloc(size)
 #define kb_free(ptr)   free(ptr)
-// The test provides the dictionary
-size_t kb_data_read(uint32_t offset, void *buffer, size_t size);
 
 #elif defined(KEYBOARD_FIRMWARE)
 
@@ -37,26 +34,14 @@ size_t kb_data_read(uint32_t offset, void *buffer, size_t size);
 #if defined(_PBL_API_EXISTS_touch_service_subscribe) && \
     (defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO))
 #define KB_SUPPORTED 1
-#define KB_HAS_WORDS 1
 #else
 #define KB_SUPPORTED 0
-#define KB_HAS_WORDS 0
 #endif
 
 #define KB_ROUND PBL_IF_ROUND_ELSE(true, false)
 
 #define kb_alloc(size) malloc(size)
 #define kb_free(ptr)   free(ptr)
-
-#if KB_HAS_WORDS
-static inline size_t kb_data_read(uint32_t offset, void *buffer, size_t size) {
-  static ResHandle s_handle;
-  if (!s_handle) {
-    s_handle = resource_get_handle(RESOURCE_ID_KB_WORDS);
-  }
-  return s_handle ? resource_load_byte_range(s_handle, offset, buffer, size) : 0;
-}
-#endif
 
 static inline void kb_window_set_handlers(Window *window, WindowHandlers handlers) {
   window_set_window_handlers(window, handlers);
