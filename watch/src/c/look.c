@@ -238,11 +238,11 @@ int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom) {
 #endif
 }
 
-// How much shorter a row is than the widest one, this far from the top of a shape with round corners
-int16_t round_corner(int16_t radius, int16_t row) {
+// How much shorter a row of a disc is than the one in the middle, this far from that
+int16_t round_inset_of(int16_t radius, int16_t row) {
 #if defined(PBL_ROUND)
-  const int32_t up = 2 * (radius - row) - 1;  // twice, to measure in the middle of the row
-  return radius - (prv_sqrt(4 * radius * radius - up * up) + 1) / 2;
+  const int32_t wide = 2 * radius + 1;  // twice, as the middle row has a height
+  return (wide - prv_sqrt(wide * wide - 4 * row * row)) / 2;
 #else
   return 0;
 #endif
@@ -275,7 +275,14 @@ GRect look_draw_dot(GContext *ctx, GRect line, int16_t line_h, GColor dot) {
   const int r = BIG && line_h >= 24 ? 5 : 4, room = 2 * r + 5;
   if (ctx) {
     graphics_context_set_fill_color(ctx, dot);
-    graphics_fill_circle(ctx, GPoint(line.origin.x + r, line.origin.y + line_h * 5 / 8), r);
+    // Row by row: in a long layer the system's circles and round corners go wrong far down
+    for (int y = -r; y <= r; y++) {
+      int w = r;
+      while (w * w + y * y > r * r + r) {
+        w--;
+      }
+      graphics_fill_rect(ctx, GRect(line.origin.x + r - w, line.origin.y + line_h * 5 / 8 + y, 2 * w + 1, 1), 0, GCornerNone);
+    }
   }
   line.origin.x += room;
   line.size.w -= room;

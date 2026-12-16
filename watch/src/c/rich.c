@@ -165,6 +165,7 @@ typedef struct {
   int16_t line_h;
   int16_t off;          // from the layer to the screen
   int16_t top, bottom;  // of what can be seen, on the screen
+  int16_t least;        // where lines begin, if not further to the right
 } Canvas;
 
 // There are no italic letters on the watch, so this slants what has just been drawn.
@@ -206,7 +207,7 @@ static void prv_draw_line(const Canvas *c, const Measured *m, int from, int to, 
     graphics_context_set_fill_color(c->ctx, first & QUOTE ? colours()->mark : colours()->grey);
     for (int16_t row = y; row < y + c->line_h; row++) {  // along the edge, where that is round
       const GRect at = line(row, 1);
-      graphics_fill_rect(c->ctx, GRect(at.origin.x, row + 2, 3, 1), 0, GCornerNone);
+      graphics_fill_rect(c->ctx, GRect(at.origin.x > c->least ? at.origin.x : c->least, row + 2, 3, 1), 0, GCornerNone);
     }
   }
   int16_t start = x;  // of a stretch in the same style
@@ -249,7 +250,7 @@ static void prv_draw_line(const Canvas *c, const Measured *m, int from, int to, 
 }
 
 // Goes through the lines of a text and draws them if there is a canvas. Returns where it ends.
-static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine line, const Canvas *canvas, int16_t *slack, int16_t *end) {
+static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine line, const Canvas *canvas, int16_t from, int16_t below, int16_t *slack, int16_t *end) {
   int16_t hang = 0;
   for (int i = 0; i < m->count;) {
     const Word *first = &m->words[i];
@@ -267,7 +268,7 @@ static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine 
     if (x > room / 3) {
       x = room / 3;
     }
-    const int16_t left = box.origin.x + indent + x;
+    const int16_t left = (canvas && canvas->least > box.origin.x ? canvas->least : box.origin.x) + indent + x;
     int to = i;
     while (to < m->count && (to == i || !m->words[to].breaks)) {
       // Words that belong together, such as one in bold with a comma behind it
@@ -294,10 +295,11 @@ static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine 
       }
       break;
     }
-    if (slack && room - x < *slack) {
+    const bool counts = box.origin.y >= from && box.origin.y < below;
+    if (slack && counts && room - x < *slack) {
       *slack = room - x;
     }
-    if (end && box.origin.x + indent + x > *end) {
+    if (end && counts && box.origin.x + indent + x > *end) {
       *end = box.origin.x + indent + x;
     }
     if (canvas && box.origin.y + canvas->off < canvas->bottom && box.origin.y + line_h + 6 + canvas->off > canvas->top) {
@@ -311,23 +313,23 @@ static int16_t prv_lines(const Measured *m, int16_t line_h, int16_t y, RichLine 
 
 int16_t rich_height(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line) {
   const Measured *m = prv_measure(text, font);
-  return m ? prv_lines(m, line_h, y, line, NULL, NULL, NULL) - y : line_h;
+  return m ? prv_lines(m, line_h, y, line, NULL, 0, 0, NULL, NULL) - y : line_h;
 }
 
-void rich_extent(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t *slack, int16_t *end) {
+void rich_extent(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t from, int16_t to, int16_t *slack, int16_t *end) {
   const Measured *m = prv_measure(text, font);
   *slack = PBL_DISPLAY_WIDTH;
   *end = 0;
   if (m) {
-    prv_lines(m, line_h, y, line, NULL, slack, end);
+    prv_lines(m, line_h, y, line, NULL, from, to, slack, end);
   }
 }
 
-void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t top, int16_t bottom) {
+void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t least, int16_t top, int16_t bottom) {
   const Measured *m = prv_measure(text, font);
   if (m) {
     const Canvas canvas = {.ctx = ctx, .font = fonts_get_system_font(font), .line_h = line_h,
-                           .off = layer_convert_point_to_screen(layer, GPointZero).y, .top = top, .bottom = bottom};
-    prv_lines(m, line_h, y, line, &canvas, NULL, NULL);
+                           .off = layer_convert_point_to_screen(layer, GPointZero).y, .top = top, .bottom = bottom, .least = least};
+    prv_lines(m, line_h, y, line, &canvas, 0, 0, NULL, NULL);
   }
 }

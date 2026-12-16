@@ -153,7 +153,7 @@ GColor look_dark_accent(void);  // white can be read on it
 void look_setup_menu(MenuLayer *menu, Window *window);
 void look_colour_menu(MenuLayer *menu, Window *window);
 int16_t round_inset(int16_t top, int16_t bottom);  // how far the edge of the screen reaches in, in screen coordinates
-int16_t round_corner(int16_t radius, int16_t row);
+int16_t round_inset_of(int16_t radius, int16_t row);
 int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom);  // the same for a circle smaller by margin
 
 // --- rich.c: messages with formatting ---
@@ -162,10 +162,10 @@ typedef GRect Box;  // GRect( is a macro
 typedef Box (*RichLine)(int16_t y, int16_t h);
 bool rich_is(const char *text);  // false: plain text, which the system draws better
 int16_t rich_height(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line);
-// slack: what the widest line leaves free on its right. end: where the one that goes furthest ends
-void rich_extent(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t *slack, int16_t *end);
-// Only what is on the screen between top and bottom
-void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t top, int16_t bottom);
+// Of the lines that begin in from..to. slack: what the widest line leaves free on its right. end: where the one that goes furthest ends
+void rich_extent(const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t from, int16_t to, int16_t *slack, int16_t *end);
+// Only what is on the screen between top and bottom. least: the lines begin there or further to the right, without being broken anew
+void rich_draw(GContext *ctx, const Layer *layer, const char *text, const char *font, int16_t line_h, int16_t y, RichLine line, int16_t least, int16_t top, int16_t bottom);
 void rich_forget(void);  // the texts have changed
 
 // --- comm.c ---
