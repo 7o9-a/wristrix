@@ -562,13 +562,12 @@ func TestBridge(t *testing.T) {
 	})
 	page.ok("POST", chat+"/read", token, map[string]int64{"msg": seen}, nil)
 	until(t, "one message is left to read on the phone", left(1))
-	until(t, "the watch knows that there is more to read", func() bool {
+	// Both were unread before, so wait until the bridge has the read marker, not just for something unread
+	until(t, "the watch knows that only the newer one is left to read", func() bool {
 		page.ok("GET", chat, token, nil, &view)
-		return view.Unread
+		n := len(view.Messages)
+		return view.Unread && n >= 2 && view.Messages[n-1].Unread && !view.Messages[n-2].Unread
 	})
-	if n := len(view.Messages); !view.Messages[n-1].Unread || view.Messages[n-2].Unread {
-		t.Errorf("the wrong messages are unread: %+v", view.Messages[n-2:])
-	}
 	// The Pebble app hangs up as soon as the watch app closes
 	gone, hangUp := context.WithCancel(t.Context())
 	hangUp()

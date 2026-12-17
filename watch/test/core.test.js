@@ -59,7 +59,7 @@ test('puts the new message in front and reports it as shown', async () => {
   await t.settle();
   assert.deepEqual(t.types(), [P.Type.STATUS, P.Type.LOOK, P.Type.QUICK, P.Type.REACTIONS, P.Type.CHAT, P.Type.MESSAGES, P.Type.CHATS]);
   assert.equal(t.sent[4].Flags, P.Flag.DM | P.Flag.INCOMING);
-  assert.equal(t.sent[5].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1f0\x1f0\x1e');
+  assert.equal(t.sent[5].Text, '3\x1f0\x1f5\x1fBen\x1fHi!\x1f\x1f0\x1f0\x1e');
   const ws = t.sockets[0];
   assert.equal(ws.url, 'wss://pebble.test/api/ws');
   ws.onopen();
@@ -127,7 +127,9 @@ test('passes on formatting, and only its marks', () => {
   const box = { w: 100, h: 100 };
   assert.equal(of({ text: 'a b', rich: '\x01a\x01 \x1eb\x1f' }), '\x01a\x01 b');
   assert.equal(of({ text: '\x01a' }), 'a');
-  assert.equal(of({ text: 'a b', rich: 'a \x03b', reactions: '👍' }), 'a \x03b\x03 [👍]');
+  assert.equal(of({ text: 'a b', rich: 'a \x03b', reactions: '👍' }), 'a \x03b');  // reactions have a field of their own
+  assert.equal(P.encodeChat(Object.assign({}, chat, { messages: [{ id: 1, sender: 'B', at: 0, text: 'a', reactions: '👍❤️' }] }), false)[1].Text.split('\x1f')[5],
+    '👍❤');  // without the variation selector, which the watch lacks
   assert.equal(of({ text: 'Photo: a', rich: '\x01a', picture: { w: 9, h: 9, caption: 'a' } }, box), '\x01a');
   assert.equal(of({ text: 'Photo: a', rich: '\x01a', picture: { w: 9, h: 9, caption: 'a' } }), 'Photo: a');
 });
@@ -175,7 +177,7 @@ test('marks favourites and leaves out what does not fit on a small watch', () =>
   assert.equal(P.encodeChat(many, false)[1].Count, 20);
   const long = Object.assign({}, chat, { messages: many.messages.map(m => Object.assign({}, m, { text: 'x'.repeat(700) })) });
   const sent = P.encodeChat(long, false, 12).slice(1);
-  assert.equal(sent[0].Count, 8);  // 4800 bytes
+  assert.equal(sent[0].Count, 7);  // 4800 bytes, 601 for each with its reactions
   assert.ok(sent.at(-1).Text.startsWith('19\x1f'));
 });
 
@@ -219,7 +221,7 @@ test('passes on pictures in pieces, after everything else', async () => {
   const t = setup({ 'GET chats/7/picture/3?w=160&h=120&colors=16&latin=1': [200, { w: 160, h: 120, data: bytes.toString('base64') }], 'GET chats/7': [200, photo] }, { token: 'tok' });
   t.core.onAppMessage({ Type: P.Cmd.CHAT, Id: 7 });
   await t.settle();
-  assert.equal(t.sent.at(-1).Text, '3\x1f0\x1f0\x1fBen\x1fLook\x1f160\x1f120\x1e');
+  assert.equal(t.sent.at(-1).Text, '3\x1f0\x1f0\x1fBen\x1fLook\x1f\x1f160\x1f120\x1e');
   t.sent.length = 0;
   t.core.onAppMessage({ Type: P.Cmd.PICTURE, Id: 7, Msg: 3, Op: 160 * 65536 + 120 });
   await t.settle();

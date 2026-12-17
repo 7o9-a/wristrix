@@ -7,7 +7,8 @@
 // The chat goes by whole screens, and every message that fits on one is seen whole and always in the same place.
 // A longer one has screens of its own, with dots where it goes on. On a round screen the lines follow the edge.
 //
-// The selected message has bigger letters and a tint behind its name. Its text stays on the background, for the
+// The selected message has a frame and a tint behind its name, and the same letters as the others, so that it fits
+// wherever they do. Its text stays on the background, for the
 // contrast. Frames and names have one colour for the messages of others and a very different one for the wearer's own.
 
 #define HEAD_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
@@ -36,9 +37,9 @@ static AppTimer *s_picture_timer;
 static Animation *s_moving;
 static int16_t s_tops[MAX_MESSAGES], s_heights[MAX_MESSAGES];
 static bool s_long[MAX_MESSAGES];      // goes on over more than one screen
-static bool s_fit[MAX_MESSAGES][2];    // fits on a screen of its own, when not selected and when selected
+static bool s_fit[MAX_MESSAGES];       // fits on a screen of its own
 #if !defined(PBL_ROUND)
-static int16_t s_either[MAX_MESSAGES][2];  // the heights of those: here they don't depend on the place
+static int16_t s_alone[MAX_MESSAGES];  // the height of those: here it doesn't depend on the place
 #endif
 // The messages are in groups that follow each other without a gap. Each group begins on a new screen.
 static uint8_t s_group[MAX_MESSAGES];  // of each message
@@ -136,28 +137,18 @@ static RichLine prv_lines_of(int i) {
 }
 
 // How tall a message is at this place. s_long_now tells if it needs more than one screen.
-static int16_t prv_height(int i, int16_t y, bool active) {
+static int16_t prv_height(int i, int16_t y) {
   const int16_t before = prv_head_h() + prv_picture_h(i);
   const char *text = message_text(&s_chat, i);
   s_cut_now = false;
   s_long_now = false;
   if (!text[0] && s_chat.messages[i].pic_h) {
-    return before;  // a picture always fits on a screen
+    s_long_now = y % VIEW_H + before + EDGE > VIEW_H;  // a picture alone always fits on a screen, but not everywhere on one
+    return before;
   }
-  const int16_t line_h = active ? look()->active_h : look()->text_h;
-  const char *font = active ? look()->active : look()->text;
-  int16_t h;
-#if !defined(PBL_ROUND)
-  if (!rich_is(text)) {  // the system draws that better, as long as it fits on one screen
-    const GSize size = graphics_text_layout_get_content_size(text, fonts_get_system_font(font), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
-                                                             GTextAlignmentLeft);
-    h = before + size.h + line_h / 5;  // the size leaves out what hangs below the line
-    if (y % VIEW_H + h + EDGE <= VIEW_H) {
-      return h;
-    }
-  }
-#endif
-  h = before + rich_height(text, font, line_h, y + before, prv_line) + line_h / 5;
+  const int16_t line_h = look()->text_h;
+  const char *font = look()->text;
+  int16_t h = before + rich_height(text, font, line_h, y + before, prv_line) + line_h / 5;
   if (s_long_now || y % VIEW_H + h + EDGE > VIEW_H) {
     s_cut_now = true;
     h = before + rich_height(text, font, line_h, y + before, prv_line) + line_h / 5;
@@ -168,34 +159,33 @@ static int16_t prv_height(int i, int16_t y, bool active) {
 }
 
 // s_long_now tells if it goes on over the end of a screen here
-static int16_t prv_size(int i, int16_t y, bool active) {
+static int16_t prv_size(int i, int16_t y) {
 #if !defined(PBL_ROUND)
-  if (s_fit[i][active]) {
-    s_long_now = y % VIEW_H + s_either[i][active] + EDGE > VIEW_H;
-    return s_either[i][active];
+  if (s_fit[i]) {
+    s_long_now = y % VIEW_H + s_alone[i] + EDGE > VIEW_H;
+    return s_alone[i];
   }
 #endif
-  return prv_height(i, y, active);  // on a round screen the lines follow the edge, so it depends on the place
+  return prv_height(i, y);  // on a round screen the lines follow the edge, so it depends on the place
 }
 
 #define NO_ROOM 30000
 
-// Lays out the messages a to b one below the other from y on, with sel selected, and returns where the last ends,
-// or NO_ROOM if one that fits on a screen would be cut. With keep it stays like that.
-static int16_t prv_stack(int a, int b, int sel, int16_t y, bool keep) {
+// Lays out the messages a to b one below the other from y on, and returns where the last ends, or NO_ROOM if one
+// that fits on a screen would be cut. With keep it stays like that.
+static int16_t prv_stack(int a, int b, int16_t y, bool keep) {
   for (int i = a; i <= b; i++) {
-    const bool active = i == sel, fits = s_fit[i][active];
     // A long one begins only where its name and a few lines can be seen
-    const int16_t least = prv_head_h() + prv_picture_h(i) + 2 * (active ? look()->active_h : look()->text_h) + CUT + EDGE;
-    if (!keep && !fits && i > a && VIEW_H - y % VIEW_H < least) {
+    const int16_t least = prv_head_h() + prv_picture_h(i) + 2 * look()->text_h + CUT + EDGE;
+    if (!keep && !s_fit[i] && i > a && VIEW_H - y % VIEW_H < least) {
       return NO_ROOM;
     }
-    const int16_t h = prv_size(i, y, active);
+    const int16_t h = prv_size(i, y);
     if (keep) {
       s_tops[i] = y;
       s_heights[i] = h;
-      s_long[i] = !fits;
-    } else if (fits && s_long_now) {
+      s_long[i] = !s_fit[i];
+    } else if (s_fit[i] && s_long_now) {
       return NO_ROOM;
     }
     y += h + GAP;
@@ -203,24 +193,10 @@ static int16_t prv_stack(int a, int b, int sel, int16_t y, bool keep) {
   return y - GAP;
 }
 
-static bool prv_sizes_differ(void) {
-  return look()->active_h != look()->text_h || strcmp(look()->active, look()->text);
-}
-
-// Where the messages a to b end at the most, whichever of them is selected
-static int16_t prv_lowest(int a, int b, int16_t y) {
-  int16_t most = prv_stack(a, b, -1, y, false);
-  for (int sel = a; sel <= b && most < NO_ROOM && prv_sizes_differ(); sel++) {
-    const int16_t end = prv_stack(a, b, sel, y, false);
-    most = end > most ? end : most;
-  }
-  return most;
-}
-
-// Lays out a group on its screens, with the message that is selected now
+// Lays out a group on its screens
 static void prv_place_group(int g) {
   const int16_t start = s_page[g] * VIEW_H;
-  const int16_t end = prv_stack(s_from[g], prv_last_of(g), s_selected, start + s_offset[g], true);
+  const int16_t end = prv_stack(s_from[g], prv_last_of(g), start + s_offset[g], true);
   const int16_t pages = (end + EDGE - start + VIEW_H - 1) / VIEW_H;
   s_pages[g] = pages < 1 ? 1 : pages;
 }
@@ -246,19 +222,17 @@ static void prv_layout(void) {
   s_max = 0;
   const int n = s_chat.count;
   for (int i = 0; i < n; i++) {
-    for (int active = 0; active < 2; active++) {
-      const int16_t h __attribute__((unused)) = prv_height(i, EDGE, active);
-      s_fit[i][active] = !s_long_now;
+    const int16_t h __attribute__((unused)) = prv_height(i, EDGE);
+    s_fit[i] = !s_long_now;
 #if !defined(PBL_ROUND)
-      s_either[i][active] = h;
+    s_alone[i] = h;
 #endif
-    }
   }
   // From the newest back, so that the screen that is seen first is full
   uint8_t from[MAX_MESSAGES];
   for (int b = n - 1; b >= 0;) {
     int a = b;
-    while (a > 0 && prv_lowest(a - 1, b, EDGE) < NO_ROOM) {
+    while (a > 0 && prv_stack(a - 1, b, EDGE, false) < NO_ROOM) {
       a--;
     }
     from[s_groups++] = a;
@@ -275,10 +249,10 @@ static void prv_layout(void) {
     s_offset[g] = EDGE;
 #if defined(PBL_ROUND)
     // In the middle of the screen, where it is wide. Further down the lines can get shorter, then not.
-    const int16_t lowest = prv_lowest(a, b, EDGE);
+    const int16_t lowest = prv_stack(a, b, EDGE, false);
     if (lowest + EDGE < VIEW_H) {
       const int16_t middle = EDGE + (VIEW_H - EDGE - lowest) / 2;
-      if (prv_lowest(a, b, middle) + EDGE <= VIEW_H) {
+      if (prv_stack(a, b, middle, false) + EDGE <= VIEW_H) {
         s_offset[g] = middle;
       }
     }
@@ -376,39 +350,9 @@ static void prv_show_selected(bool from_below, bool animated) {
   prv_scroll_to(s_target >= first && s_target <= last ? s_target : from_below ? last : first, animated);
 }
 
-// The group whose screens include this one
-static int prv_group_at(int16_t y) {
-  const int page = y / VIEW_H;
-  for (int g = 0; g < s_groups; g++) {
-    if (page < s_page[g] + s_pages[g]) {
-      return g;
-    }
-  }
-  return s_groups - 1;
-}
-
-// Selects another message. Where the selected one has bigger letters, its group is laid out anew, and a long
-// message can need one screen more or less. What the wearer looks at stays where it is.
+// Selects another message. It stays where it is, as all messages have the same letters.
 static void prv_choose(int i) {
-  const int before = s_selected;
-  if (i == before) {
-    return;
-  }
   s_selected = i;
-  if (prv_sizes_differ()) {
-    const int seen = prv_group_at(s_target), into = s_target / VIEW_H - s_page[seen];
-    prv_place_group(s_group[before]);
-    if (s_group[i] != s_group[before]) {
-      prv_place_group(s_group[i]);
-    }
-    prv_paginate();
-    s_target = (s_page[seen] + (into < s_pages[seen] ? into : s_pages[seen] - 1)) * VIEW_H;
-    if (s_moving) {
-      animation_unschedule(s_moving);
-      s_moving = NULL;
-    }
-    layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + VIEW_H));
-  }
   layer_mark_dirty(s_content);
   layer_mark_dirty(s_frame);
 }
@@ -619,6 +563,15 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->own_name : colours()->name,
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
+  // The reactions to it go at the end of the line with the name, so that they never need a line of their own
+  const char *reactions = message_reactions(&s_chat, i);
+  if (reactions[0]) {
+    int16_t w = graphics_text_layout_get_content_size(reactions, font, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentRight).w + 2;
+    w = w < box.size.w / 2 ? w : box.size.w / 2;  // the name keeps at least half
+    graphics_draw_text(ctx, reactions, font, GRect(box.origin.x + box.size.w - w, box.origin.y, w, box.size.h), GTextOverflowModeTrailingEllipsis,
+                       GTextAlignmentRight, NULL);
+    box.size.w -= w + 4;
+  }
   if (m->flags & FLAG_UNREAD) {
     box = look_draw_dot(ctx, box, look()->small_h, PBL_IF_COLOR_ELSE(GColorRed, selected ? GColorWhite : GColorBlack));
   }
@@ -631,14 +584,9 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   }
   const int16_t before = head + prv_picture_h(i);
   graphics_context_set_text_color(ctx, colours()->text);
-  if (PBL_IF_ROUND_ELSE(true, rich_is(text) || s_long[i])) {
-    rich_draw(ctx, layer, text, selected ? look()->active : look()->text, selected ? look()->active_h : look()->text_h, y + before, prv_lines_of(i), own,
-              HEAD_H, HEAD_H + VIEW_H);
-    prv_draw_cuts(ctx, i);
-    return;
-  }
-  graphics_draw_text(ctx, text, fonts_get_system_font(selected ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
-                     GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
+  // Laid out here line by line, also plain text: the system measures some texts a line shorter than it draws them
+  rich_draw(ctx, layer, text, look()->text, look()->text_h, y + before, prv_lines_of(i), own, HEAD_H, HEAD_H + VIEW_H);
+  prv_draw_cuts(ctx, i);
 }
 
 static void prv_draw_content(Layer *layer, GContext *ctx) {

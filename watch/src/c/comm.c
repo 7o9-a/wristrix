@@ -197,10 +197,23 @@ static void prv_messages(int32_t chat, const char *p, int index, int count) {
     p = prv_number(p, &m->at);
     p = prv_field(p, m->sender, sizeof(m->sender));
     const int before = index - 2;  // index is the next one already
-    const size_t from = before < 0 ? 0 : s_staging.messages[before].text + strlen(message_text(&s_staging, before)) + 1;
+    size_t from = 0;  // after the text and the reactions of the one before
+    if (before >= 0) {
+      from = s_staging.messages[before].text + strlen(message_text(&s_staging, before)) + 1;
+      if (from < TEXTS_LEN) {
+        from += strlen(s_staging.texts + from) + 1;
+      }
+    }
     m->text = from < TEXTS_LEN ? from : TEXTS_LEN - 1;
     const size_t room = TEXTS_LEN - m->text;
     p = prv_field(p, s_staging.texts + m->text, room < TEXT_LEN ? room : TEXT_LEN);
+    const size_t at = m->text + strlen(message_text(&s_staging, index - 1)) + 1;
+    char ignored[2];
+    if (at < TEXTS_LEN) {
+      p = prv_field(p, s_staging.texts + at, TEXTS_LEN - at < REACTIONS_LEN ? TEXTS_LEN - at : REACTIONS_LEN);
+    } else {
+      p = prv_field(p, ignored, sizeof(ignored));  // no room left
+    }
     p = prv_number(p, &n);
     m->pic_w = (uint8_t)n;
     p = prv_end_record(prv_number(p, &n));

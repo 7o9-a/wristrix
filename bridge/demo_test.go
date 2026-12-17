@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/gomuks/pkg/hicli/database"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
@@ -108,6 +109,24 @@ func TestDemo(t *testing.T) {
 			width, height = height, width
 		}
 		people[q.Get("who")].show(t, rooms[q.Get("room")], landscape(width, height), q.Get("text"))
+		fmt.Fprintln(w, "ok")
+	})
+	// Somebody reacts to the newest message in a chat
+	mux.HandleFunc("/demo/react", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		who, room := people[q.Get("who")], rooms[q.Get("room")]
+		var newest *database.Event
+		for _, evt := range who.timeline(room) {
+			if describe(evt, "en") != "" && (newest == nil || evt.Timestamp.After(newest.Timestamp.Time)) {
+				newest = evt
+			}
+		}
+		if newest == nil {
+			http.Error(w, "no message", http.StatusNotFound)
+			return
+		}
+		must(who.Send(t.Context(), room, event.EventReaction, &event.ReactionEventContent{RelatesTo: event.RelatesTo{
+			Type: event.RelAnnotation, EventID: newest.ID, Key: q.Get("emoji")}}, false, true))
 		fmt.Fprintln(w, "ok")
 	})
 	// How much Anna's other Matrix app still shows as unread
