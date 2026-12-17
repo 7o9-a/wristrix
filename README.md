@@ -133,8 +133,10 @@ The watch feels only one finger, so there is no pinching.
 | Up | Older messages |
 | Down | Newer messages, after the newest back to the list of chats |
 
-A chat shows up to 20 of its last messages (12 on the Pebble 2 Duo), fewer if they are very long. On a watch with a touchscreen you can also double-tap a
-message for the reply menu, drag to scroll, and swipe right to go back. One tap only selects, as a tap also lights the
+A chat shows up to 20 of its last messages (12 on the Pebble 2 Duo), fewer if they are very long. It moves by whole
+screens, and a message that fits on one is always shown whole, in the same place. A longer one goes on over the next
+screens, with three dots where it is cut. On a watch with a touchscreen you can also double-tap a
+message for the reply menu, drag to turn to the next screen, and swipe right to go back. One tap only selects, as a tap also lights the
 screen. In the reply menu, too, a double tap chooses.
 
 Watches with a touchscreen have a keyboard (*Type* in the reply menu), with umlauts on the 123 page. Slide the finger to

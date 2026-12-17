@@ -4,10 +4,8 @@
 // message, and through the text of a long one. Select answers: it listens at once on the newest message
 // and shows what can be done with an older one, or with any when held. Down on the newest goes to the list.
 //
-// On a rectangular screen the messages are one long page. On a round one text has to follow the edge, so the
-// lines depend on where they are. There the screen is laid out anew around the message that is selected: the
-// others fill what is left above and below, always at the same distance. Only a message that is too long for one
-// screen moves by whole screens.
+// The chat goes by whole screens, and every message that fits on one is seen whole and always in the same place.
+// A longer one has screens of its own, with dots where it goes on. On a round screen the lines follow the edge.
 //
 // The selected message has bigger letters and a tint behind its name. Its text stays on the background, for the
 // contrast. Frames and names have one colour for the messages of others and a very different one for the wearer's own.
@@ -23,7 +21,8 @@
 #define GAP (BIG ? 13 : 9)
 #define PAD (GAP / 2 - 1)     // the frame of the selected message is this far around it
 #define LINE (BIG ? 2 : 1)    // its width
-#define FIRST (60 * VIEW_H)   // on a round screen: where the one begins on which the selected message does
+#define EDGE (PAD + 1)        // between a screen's end and the frame of a message
+#define CUT (BIG ? 14 : 10)   // for the dots where a long message goes on, at the end of one screen and the beginning of the next
 
 static Window *s_window;
 static Layer *s_frame;         // header and what the buttons do
@@ -36,20 +35,26 @@ static bool s_unread;
 static AppTimer *s_picture_timer;
 static Animation *s_moving;
 static int16_t s_tops[MAX_MESSAGES], s_heights[MAX_MESSAGES];
+static bool s_long[MAX_MESSAGES];      // goes on over more than one screen
+static bool s_fit[MAX_MESSAGES][2];    // fits on a screen of its own, when not selected and when selected
 #if !defined(PBL_ROUND)
-static int16_t s_either[MAX_MESSAGES][2];           // heights when not selected and when selected
+static int16_t s_either[MAX_MESSAGES][2];  // the heights of those: here they don't depend on the place
 #endif
+// The messages are in groups that follow each other without a gap. Each group begins on a new screen.
+static uint8_t s_group[MAX_MESSAGES];  // of each message
+static uint8_t s_groups;
+static uint8_t s_from[MAX_MESSAGES];   // of each group: its first message, its first screen, how many, and where its first message begins
+static uint8_t s_page[MAX_MESSAGES], s_pages[MAX_MESSAGES];
+static int16_t s_offset[MAX_MESSAGES];
 #if defined(PBL_COLOR)
 static GBitmap *s_tint[2];     // for others and for the wearer: a lighter shade than the display has: every other pixel is the background
 #endif
 static int s_selected;
-static int16_t s_target;       // where the view is or is scrolling to
+static int16_t s_target;       // where the view is or is scrolling to: always the beginning of a screen
 static int16_t s_max;
-#if defined(PBL_ROUND)
-static int16_t s_min;                  // the screens of the selected message go from here to s_max
-static uint8_t s_lead[MAX_MESSAGES];   // space above the first line of a message that comes from the screen before
-static int16_t s_lead_now;
-#endif
+static int16_t s_drawn;        // where the content was when it was last drawn
+static bool s_cut_now;         // lines of a long message leave room for the dots
+static bool s_long_now;        // what was just laid out goes on over the end of a screen
 static time_t s_shown_s;
 static uint16_t s_shown_ms;
 
@@ -61,16 +66,34 @@ static int16_t prv_bottom(int i) {
   return s_tops[i] + s_heights[i];
 }
 
+static int prv_last_of(int g) {
+  return g + 1 < s_groups ? s_from[g + 1] - 1 : s_chat.count - 1;
+}
+
+// The screens a message is on, from the top of the content
+static int16_t prv_first_screen(int i) {
+  return s_tops[i] / VIEW_H * VIEW_H;
+}
+
+static int16_t prv_last_screen(int i) {
+  return (prv_bottom(i) - 1) / VIEW_H * VIEW_H;
+}
+
 // The selected message goes on above or below the screen
 static bool prv_more_above(void) {
-  return s_chat.count && s_tops[s_selected] < s_target;
+  return s_chat.count && prv_first_screen(s_selected) < s_target;
 }
 
 static bool prv_more_below(void) {
-  return s_chat.count && prv_bottom(s_selected) > s_target + VIEW_H;
+  return s_chat.count && prv_last_screen(s_selected) > s_target;
 }
 
 // --- layout ---
+//
+// The messages follow each other from screen to screen. One that fits on a screen is never cut: if it would be,
+// it begins a new screen, whichever message is selected. That is decided from the newest message back, so that
+// the screen seen first is full. Only a message that is too long for any screen goes on over the end of one,
+// and its lines leave room for dots there. So every message that fits is seen whole and in one place only.
 
 static int16_t prv_head_h(void) {
   return look()->small_h + 2;
@@ -91,15 +114,14 @@ static GRect prv_text_box(int16_t y, int16_t h) {
                            GRect(look_left() ? SIDE + 3 : LEFT, y, PBL_DISPLAY_WIDTH - LEFT - SIDE - 3, h));
 }
 
-// For formatted text, which is laid out line by line
+// For text that is laid out line by line. A line that would cross the end of a screen goes onto the next.
 static GRect prv_line(int16_t y, int16_t h) {
+  const int16_t room = VIEW_H - (s_cut_now ? CUT : 0);
+  if (y % VIEW_H + h * 6 / 5 > room) {  // letters hang a bit below their line
+    y += VIEW_H - y % VIEW_H + (s_cut_now ? CUT : 0);
+    s_long_now = true;
+  }
 #if defined(PBL_ROUND)
-  if (y % VIEW_H + h * 6 / 5 > VIEW_H) {  // letters hang a bit below their line
-    y += VIEW_H - y % VIEW_H;
-  }
-  if (y == FIRST && h > 1) {
-    y += s_lead_now;
-  }
   // As the system does it: to the edge of a circle that is smaller by FLOW
   const int16_t inset = round_inset_in(FLOW, HEAD_H + y % VIEW_H, HEAD_H + y % VIEW_H + h);
   return GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, h);
@@ -109,155 +131,165 @@ static GRect prv_line(int16_t y, int16_t h) {
 }
 
 static RichLine prv_lines_of(int i) {
-#if defined(PBL_ROUND)
-  s_lead_now = s_lead[i];
-#endif
+  s_cut_now = s_long[i];
   return prv_line;
 }
 
+// How tall a message is at this place. s_long_now tells if it needs more than one screen.
 static int16_t prv_height(int i, int16_t y, bool active) {
   const int16_t before = prv_head_h() + prv_picture_h(i);
-  if (!message_text(&s_chat, i)[0] && s_chat.messages[i].pic_h) {
-    return before;
+  const char *text = message_text(&s_chat, i);
+  s_cut_now = false;
+  s_long_now = false;
+  if (!text[0] && s_chat.messages[i].pic_h) {
+    return before;  // a picture always fits on a screen
   }
   const int16_t line_h = active ? look()->active_h : look()->text_h;
-  if (PBL_IF_ROUND_ELSE(true, rich_is(message_text(&s_chat, i)))) {
-    return before + rich_height(message_text(&s_chat, i), active ? look()->active : look()->text, line_h, y + before, prv_lines_of(i)) + line_h / 5;
-  }
-  const GSize size = graphics_text_layout_get_content_size(
-    message_text(&s_chat, i), fonts_get_system_font(active ? look()->active : look()->text), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
-    GTextAlignmentLeft);
-  return before + size.h + line_h / 5;  // the size leaves out what hangs below the line
-}
-
-#if defined(PBL_ROUND)
-#define EDGES PAD                 // a frame needs this much above and below
-#define BEYOND (VIEW_H / 2)       // this much is laid out outside of the screen, for moving and dragging
-
-// Puts a message exactly above this place. Where it begins on the screen before, that is always possible. Else
-// the number of lines can change with the place, and the message gets a little more room inside.
-static void prv_place_above(int i, int16_t end, bool exact) {
-  s_lead[i] = 0;
-  int16_t y = end - prv_height(i, EDGES, false), best = y, rest = VIEW_H;
-  for (int tries = 0; tries < (exact ? 12 : 2) && rest; tries++) {
-    const int16_t d = end - y - prv_height(i, y, false);
-    if (d >= 0 && d < rest) {
-      rest = d;
-      best = y;
-    }
-    if (y < FIRST && end > FIRST && d >= 0) {
-      break;
-    }
-    y += d < 0 && d > -4 ? -4 : d;  // its end only moves once a line fits on the screen before
-  }
-  if (rest == VIEW_H) {
-    best = y;
-  }
-  if (exact && rest && best < FIRST && end > FIRST) {
-    // It comes from the screen before: what is left goes above its first line here, as little as possible. That can
-    // change the number of lines, too.
-    int16_t lead = VIEW_H, at = best;
-    for (int16_t y = best + (rest < VIEW_H ? rest : 0), last = best - look()->text_h * 3 / 2; y > last && lead > 4; y -= 4) {
-      s_lead[i] = 0;
-      const int16_t d = end - y - prv_height(i, y, false);
-      if (d < 0 || d >= lead) {
-        continue;
-      }
-      s_lead[i] = d;
-      if (prv_height(i, y, false) == end - y) {
-        lead = d;
-        at = y;
-      }
-    }
-    s_lead[i] = lead < VIEW_H ? lead : 0;
-    best = at;
-  }
-  s_tops[i] = best;
-  s_heights[i] = end - best;
-}
-
-// Not exact: good enough to see how much room there is
-static void prv_place(int16_t y, bool exact) {
-  const int n = s_selected;
-  s_tops[n] = y;
-  s_lead[n] = 0;
-  s_heights[n] = prv_height(n, y, true);
-  s_max = (prv_bottom(n) - 1) / VIEW_H * VIEW_H;
-  for (int i = n + 1; i < s_chat.count; i++) {
-    s_tops[i] = prv_bottom(i - 1) + GAP;
-    s_lead[i] = 0;
-    s_heights[i] = s_tops[i] < s_max + VIEW_H + BEYOND ? prv_height(i, s_tops[i], false) : prv_head_h();
-  }
-  for (int i = n - 1; i >= 0; i--) {
-    const int16_t end = s_tops[i + 1] - GAP;
-    if (end > FIRST - BEYOND) {
-      prv_place_above(i, end, exact);
-    } else {
-      s_heights[i] = prv_head_h();
-      s_tops[i] = end - s_heights[i];
+  const char *font = active ? look()->active : look()->text;
+  int16_t h;
+#if !defined(PBL_ROUND)
+  if (!rich_is(text)) {  // the system draws that better, as long as it fits on one screen
+    const GSize size = graphics_text_layout_get_content_size(text, fonts_get_system_font(font), prv_text_box(0, 3000), GTextOverflowModeWordWrap,
+                                                             GTextAlignmentLeft);
+    h = before + size.h + line_h / 5;  // the size leaves out what hangs below the line
+    if (y % VIEW_H + h + EDGE <= VIEW_H) {
+      return h;
     }
   }
-}
-
-static void prv_layout(void) {
-  s_min = s_max = 0;
-  if (!s_chat.count) {
-    return;
-  }
-  s_min = FIRST;
-  s_lead[s_selected] = 0;
-  const int16_t whole = prv_height(s_selected, EDGES, true), room = VIEW_H - 2 * EDGES - whole;
-  const int16_t other = look()->text_h * 7 / 5 + GAP;  // so that the last line of the one before can be seen
-  const int16_t picture = prv_picture_h(s_selected), least = prv_head_h() + (picture ? picture : look()->active_h * 3 / 2);
-  // In the middle if others have room above and below, else where the one before can be seen
-  int16_t y = FIRST + EDGES + (room <= 0 ? 0 : room / 2 < other && room >= other ? room : room / 2);
-  int16_t fits = FIRST + EDGES;  // the lowest place where all of it can be seen
-  for (int tries = 0; tries < 5; tries++) {
-    prv_place(y, false);
-    const int16_t over = prv_bottom(s_selected) - (FIRST + VIEW_H - EDGES);
-    if (over <= 0 && y > fits) {
-      fits = y;
-    }
-    const int16_t above = s_tops[0] - FIRST - EDGES, below = s_max + VIEW_H - EDGES - prv_bottom(s_chat.count - 1);  // what stays empty
-    int16_t to = y;
-    if (room >= 0) {
-      to += over > 0 ? -over : above > 0 && below > 0 ? (below - above) / 2 : below > 0 ? below : above > 0 ? -above : 0;
-    } else if (above > 0) {
-      to -= above;
-    } else if (!tries && below > 0) {
-      to += below;
-    }
-    const int16_t last = FIRST + VIEW_H - least;  // the name stays with the first line or the picture
-    to = to > last ? last : to < FIRST + EDGES ? FIRST + EDGES : to;
-    if (abs(to - y) < 3) {
-      break;
-    }
-    y = to;
-  }
-  prv_place(y, true);
-  if (room >= 0 && prv_bottom(s_selected) > FIRST + VIEW_H - EDGES) {
-    prv_place(fits, true);  // further down its lines get shorter and it needs one more
-  }
-}
-#else
-static void prv_place_all(void) {
-  int16_t y = PAD + 1;
-  for (int i = 0; i < s_chat.count; i++) {
-    s_tops[i] = y;
-    s_heights[i] = s_either[i][i == s_selected];
-    y += s_heights[i] + GAP;
-  }
-  s_max = y > VIEW_H ? y - VIEW_H : 0;
-}
-
-static void prv_layout(void) {
-  for (int i = 0; i < s_chat.count; i++) {
-    s_either[i][0] = prv_height(i, 0, false);
-    s_either[i][1] = prv_height(i, 0, true);
-  }
-  prv_place_all();
-}
 #endif
+  h = before + rich_height(text, font, line_h, y + before, prv_line) + line_h / 5;
+  if (s_long_now || y % VIEW_H + h + EDGE > VIEW_H) {
+    s_cut_now = true;
+    h = before + rich_height(text, font, line_h, y + before, prv_line) + line_h / 5;
+    s_long_now = true;
+  }
+  s_cut_now = false;
+  return h;
+}
+
+// s_long_now tells if it goes on over the end of a screen here
+static int16_t prv_size(int i, int16_t y, bool active) {
+#if !defined(PBL_ROUND)
+  if (s_fit[i][active]) {
+    s_long_now = y % VIEW_H + s_either[i][active] + EDGE > VIEW_H;
+    return s_either[i][active];
+  }
+#endif
+  return prv_height(i, y, active);  // on a round screen the lines follow the edge, so it depends on the place
+}
+
+#define NO_ROOM 30000
+
+// Lays out the messages a to b one below the other from y on, with sel selected, and returns where the last ends,
+// or NO_ROOM if one that fits on a screen would be cut. With keep it stays like that.
+static int16_t prv_stack(int a, int b, int sel, int16_t y, bool keep) {
+  for (int i = a; i <= b; i++) {
+    const bool active = i == sel, fits = s_fit[i][active];
+    // A long one begins only where its name and a few lines can be seen
+    const int16_t least = prv_head_h() + prv_picture_h(i) + 2 * (active ? look()->active_h : look()->text_h) + CUT + EDGE;
+    if (!keep && !fits && i > a && VIEW_H - y % VIEW_H < least) {
+      return NO_ROOM;
+    }
+    const int16_t h = prv_size(i, y, active);
+    if (keep) {
+      s_tops[i] = y;
+      s_heights[i] = h;
+      s_long[i] = !fits;
+    } else if (fits && s_long_now) {
+      return NO_ROOM;
+    }
+    y += h + GAP;
+  }
+  return y - GAP;
+}
+
+static bool prv_sizes_differ(void) {
+  return look()->active_h != look()->text_h || strcmp(look()->active, look()->text);
+}
+
+// Where the messages a to b end at the most, whichever of them is selected
+static int16_t prv_lowest(int a, int b, int16_t y) {
+  int16_t most = prv_stack(a, b, -1, y, false);
+  for (int sel = a; sel <= b && most < NO_ROOM && prv_sizes_differ(); sel++) {
+    const int16_t end = prv_stack(a, b, sel, y, false);
+    most = end > most ? end : most;
+  }
+  return most;
+}
+
+// Lays out a group on its screens, with the message that is selected now
+static void prv_place_group(int g) {
+  const int16_t start = s_page[g] * VIEW_H;
+  const int16_t end = prv_stack(s_from[g], prv_last_of(g), s_selected, start + s_offset[g], true);
+  const int16_t pages = (end + EDGE - start + VIEW_H - 1) / VIEW_H;
+  s_pages[g] = pages < 1 ? 1 : pages;
+}
+
+// Every group follows the one before on the next screen
+static void prv_paginate(void) {
+  int page = 0;
+  for (int g = 0; g < s_groups; g++) {
+    if (s_page[g] != page) {
+      const int16_t by = (page - s_page[g]) * VIEW_H;  // the lines only depend on the place on a screen
+      for (int i = s_from[g]; i <= prv_last_of(g); i++) {
+        s_tops[i] += by;
+      }
+      s_page[g] = page;
+    }
+    page += s_pages[g];
+  }
+  s_max = page > 0 ? (page - 1) * VIEW_H : 0;
+}
+
+static void prv_layout(void) {
+  s_groups = 0;
+  s_max = 0;
+  const int n = s_chat.count;
+  for (int i = 0; i < n; i++) {
+    for (int active = 0; active < 2; active++) {
+      const int16_t h __attribute__((unused)) = prv_height(i, EDGE, active);
+      s_fit[i][active] = !s_long_now;
+#if !defined(PBL_ROUND)
+      s_either[i][active] = h;
+#endif
+    }
+  }
+  // From the newest back, so that the screen that is seen first is full
+  uint8_t from[MAX_MESSAGES];
+  for (int b = n - 1; b >= 0;) {
+    int a = b;
+    while (a > 0 && prv_lowest(a - 1, b, EDGE) < NO_ROOM) {
+      a--;
+    }
+    from[s_groups++] = a;
+    b = a - 1;
+  }
+  for (int g = 0; g < s_groups; g++) {
+    s_from[g] = from[s_groups - 1 - g];
+  }
+  for (int g = 0; g < s_groups; g++) {
+    const int a = s_from[g], b = prv_last_of(g);
+    for (int i = a; i <= b; i++) {
+      s_group[i] = g;
+    }
+    s_offset[g] = EDGE;
+#if defined(PBL_ROUND)
+    // In the middle of the screen, where it is wide. Further down the lines can get shorter, then not.
+    const int16_t lowest = prv_lowest(a, b, EDGE);
+    if (lowest + EDGE < VIEW_H) {
+      const int16_t middle = EDGE + (VIEW_H - EDGE - lowest) / 2;
+      if (prv_lowest(a, b, middle) + EDGE <= VIEW_H) {
+        s_offset[g] = middle;
+      }
+    }
+#endif
+    s_page[g] = 0;
+  }
+  for (int g = 0; g < s_groups; g++) {
+    prv_place_group(g);
+  }
+  prv_paginate();  // all were laid out on the first screen
+}
 
 static void prv_moved(Animation *animation, bool finished, void *context) {
   if (animation == s_moving) {
@@ -324,77 +356,68 @@ void chat_window_picture(void) {
   }
 }
 
+// To the screen that y is on
 static void prv_scroll_to(int16_t y, bool animated) {
-  const int16_t least = PBL_IF_ROUND_ELSE(s_min, 0);
-  s_target = y < least ? least : y > s_max ? s_max : y;
+  y = y < 0 ? 0 : y > s_max ? s_max : y;
+  s_target = y / VIEW_H * VIEW_H;
   prv_move(s_target, animated);
   layer_mark_dirty(s_frame);
   layer_mark_dirty(s_content);
   prv_pictures_soon();
 }
 
+// Stays where it is if the selected message is there, else goes to its first screen, or its last one when coming from below
 static void prv_show_selected(bool from_below, bool animated) {
   if (!s_chat.count) {
     prv_scroll_to(0, false);
     return;
   }
-#if defined(PBL_ROUND)
-  const int16_t top = s_tops[s_selected], bottom = prv_bottom(s_selected);
-  prv_scroll_to((from_below ? bottom - 1 : top) / VIEW_H * VIEW_H, animated);
-#else
-  const int16_t top = s_tops[s_selected] - PAD - 1, bottom = prv_bottom(s_selected) + PAD + 1;  // with its frame
-  int16_t y = s_target;
-  if (bottom - top > VIEW_H) {
-    y = from_below ? bottom - VIEW_H : top;
-  } else if (top < y) {
-    y = top;
-  } else if (bottom > y + VIEW_H) {
-    y = bottom - VIEW_H;
-  }
-  prv_scroll_to(y, animated);
-#endif
+  const int16_t first = prv_first_screen(s_selected), last = prv_last_screen(s_selected);
+  prv_scroll_to(s_target >= first && s_target <= last ? s_target : from_below ? last : first, animated);
 }
 
-// Selects another message. Its size changes with that, so what the wearer looks at is kept in place: the
-// top of message keep, or its bottom.
-static void prv_choose(int i, int keep, bool bottom) {
+// The group whose screens include this one
+static int prv_group_at(int16_t y) {
+  const int page = y / VIEW_H;
+  for (int g = 0; g < s_groups; g++) {
+    if (page < s_page[g] + s_pages[g]) {
+      return g;
+    }
+  }
+  return s_groups - 1;
+}
+
+// Selects another message. Where the selected one has bigger letters, its group is laid out anew, and a long
+// message can need one screen more or less. What the wearer looks at stays where it is.
+static void prv_choose(int i) {
   const int before = s_selected;
   if (i == before) {
     return;
   }
   s_selected = i;
-#if defined(PBL_ROUND)
-  // From where it is now, also under a finger. prv_show_selected moves it to its new place.
-  const int16_t was = layer_get_frame(s_content).origin.y + (bottom ? prv_bottom(keep) : s_tops[keep]);
-  prv_layout();
-  s_target = (bottom ? prv_bottom(keep) : s_tops[keep]) - was;
-  prv_move(s_target, false);
-  layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + 2 * VIEW_H));
-#else
-  GRect frame = layer_get_frame(s_content);
-  const int16_t was = bottom ? prv_bottom(keep) : s_tops[keep];
-  if (s_moving) {
-    animation_unschedule(s_moving);
-    s_moving = NULL;
+  if (prv_sizes_differ()) {
+    const int seen = prv_group_at(s_target), into = s_target / VIEW_H - s_page[seen];
+    prv_place_group(s_group[before]);
+    if (s_group[i] != s_group[before]) {
+      prv_place_group(s_group[i]);
+    }
+    prv_paginate();
+    s_target = (s_page[seen] + (into < s_pages[seen] ? into : s_pages[seen] - 1)) * VIEW_H;
+    if (s_moving) {
+      animation_unschedule(s_moving);
+      s_moving = NULL;
+    }
+    layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + VIEW_H));
   }
-  prv_place_all();
-  const int16_t by = (bottom ? prv_bottom(keep) : s_tops[keep]) - was;
-  s_target += by;
-  frame.origin.y -= by;
-  frame.size.h = s_max + VIEW_H;
-  layer_set_frame(s_content, frame);
-#endif
   layer_mark_dirty(s_content);
   layer_mark_dirty(s_frame);
 }
 
 static void prv_relayout(void) {
   prv_layout();
-#if defined(PBL_ROUND)
-  s_target = s_target < s_min ? s_min : s_target > s_max ? s_max : s_target;
-#endif
+  s_target = s_target < 0 ? 0 : s_target > s_max ? s_max : s_target / VIEW_H * VIEW_H;
   prv_move(s_target, false);
-  layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + PBL_IF_ROUND_ELSE(2, 1) * VIEW_H));
+  layer_set_frame(s_content, GRect(0, -s_target, PBL_DISPLAY_WIDTH, s_max + VIEW_H));
 }
 
 // --- drawing ---
@@ -495,13 +518,6 @@ static void prv_title(int i, char *line, size_t size) {
   }
 }
 
-#if defined(PBL_ROUND)
-// A name that would be cut in half is left out
-static bool prv_titled(int i) {
-  return s_tops[i] % VIEW_H + prv_head_h() <= VIEW_H;
-}
-#endif
-
 #if defined(PBL_COLOR)
 static GColor prv_line_colour(int i) {
   return s_chat.messages[i].flags & FLAG_OWN ? colours()->own_mark : colours()->mark;
@@ -530,11 +546,11 @@ static void prv_draw_mark(GContext *ctx, int i) {
   graphics_context_set_stroke_color(ctx, GColorBlack);
 #endif
 #if defined(PBL_ROUND)
-  const int16_t line = i == s_selected ? LINE + 1 : 1, seen = s_target - BEYOND;
+  const int16_t line = i == s_selected ? LINE + 1 : 1, seen = s_drawn;
   graphics_fill_rect(ctx, GRect(0, top, box.size.w, line), 0, GCornerNone);
   graphics_fill_rect(ctx, GRect(0, top + h - line, box.size.w, line), 0, GCornerNone);
   // Along the edge of the screen, and only where it can be seen
-  for (int16_t y = top > seen ? top : seen; y < top + h && y < seen + VIEW_H + 2 * BEYOND; y++) {
+  for (int16_t y = top > seen ? top : seen; y < top + h && y < seen + VIEW_H; y++) {
     const int16_t on_screen = HEAD_H + y % VIEW_H, x = round_inset(on_screen, on_screen), w = line + 1;
     graphics_fill_rect(ctx, GRect(x, y, w, 1), 0, GCornerNone);
     graphics_fill_rect(ctx, GRect(PBL_DISPLAY_WIDTH - x - w, y, w, 1), 0, GCornerNone);
@@ -564,6 +580,19 @@ static void prv_draw_picture(GContext *ctx, const Message *m, int16_t x, int16_t
   graphics_draw_text(ctx, str(S_PHOTO), fonts_get_system_font(look()->small), box, GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 }
 
+// Three dots at the end of every screen of a long message but the last, and at the beginning of every one but the first
+static void prv_draw_cuts(GContext *ctx, int i) {
+  const GRect text = prv_text_box(0, 0);
+  const int16_t x = text.origin.x + text.size.w / 2, apart = BIG ? 8 : 6, r = BIG ? 2 : 1;
+  graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(prv_line_colour(i), GColorBlack));
+  for (int16_t end = (s_tops[i] / VIEW_H + 1) * VIEW_H; end < prv_bottom(i); end += VIEW_H) {
+    for (int n = -1; n <= 1; n++) {
+      graphics_fill_circle(ctx, GPoint(x + n * apart, end - CUT / 2 - 1), r);
+      graphics_fill_circle(ctx, GPoint(x + n * apart, end + CUT / 2), r);
+    }
+  }
+}
+
 static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   const Message *m = &s_chat.messages[i];
   const char *text = message_text(&s_chat, i);
@@ -582,7 +611,7 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   const int16_t picture_x = box.origin.x;
   if (selected) {
     prv_draw_mark(ctx, i);
-  } else if (i + 1 < s_chat.count && i + 1 != s_selected) {
+  } else if (i + 1 < s_chat.count && i + 1 != s_selected && s_group[i + 1] == s_group[i]) {
     graphics_context_set_fill_color(ctx, colours()->line);
     graphics_fill_rect(ctx, GRect(box.origin.x, prv_bottom(i) + GAP / 2, box.size.w, 1), 0, GCornerNone);
   }
@@ -590,12 +619,10 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->own_name : colours()->name,
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
-  if (PBL_IF_ROUND_ELSE(prv_titled(i), true)) {
-    if (m->flags & FLAG_UNREAD) {
-      box = look_draw_dot(ctx, box, look()->small_h, PBL_IF_COLOR_ELSE(GColorRed, selected ? GColorWhite : GColorBlack));
-    }
-    graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  if (m->flags & FLAG_UNREAD) {
+    box = look_draw_dot(ctx, box, look()->small_h, PBL_IF_COLOR_ELSE(GColorRed, selected ? GColorWhite : GColorBlack));
   }
+  graphics_draw_text(ctx, line, font, box, GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   if (m->pic_h) {
     prv_draw_picture(ctx, m, picture_x, y + head + 3);
   }
@@ -604,9 +631,10 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   }
   const int16_t before = head + prv_picture_h(i);
   graphics_context_set_text_color(ctx, colours()->text);
-  if (PBL_IF_ROUND_ELSE(true, rich_is(text))) {
+  if (PBL_IF_ROUND_ELSE(true, rich_is(text) || s_long[i])) {
     rich_draw(ctx, layer, text, selected ? look()->active : look()->text, selected ? look()->active_h : look()->text_h, y + before, prv_lines_of(i), own,
               HEAD_H, HEAD_H + VIEW_H);
+    prv_draw_cuts(ctx, i);
     return;
   }
   graphics_draw_text(ctx, text, fonts_get_system_font(selected ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
@@ -622,13 +650,9 @@ static void prv_draw_content(Layer *layer, GContext *ctx) {
                        GRect(inset, (VIEW_H - h) / 2 - 4, PBL_DISPLAY_WIDTH - 2 * inset, h), GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
     return;
   }
+  s_drawn = top;
   for (int i = 0; i < s_chat.count; i++) {
-#if defined(PBL_ROUND)
-    const int16_t least = s_moving ? 0 : GAP * 3 / 2;  // not just a piece of a line
-#else
-    const int16_t least = -GAP;
-#endif
-    if (prv_bottom(i) >= top + least && s_tops[i] <= top + VIEW_H - least) {
+    if (prv_bottom(i) + PAD + LINE >= top && s_tops[i] - PAD - LINE <= top + VIEW_H) {
       prv_draw_message(ctx, layer, i);
     }
   }
@@ -703,19 +727,18 @@ static void prv_up(ClickRecognizerRef ref, void *context) {
     return;
   }
   if (prv_more_above()) {
-    const int16_t y = s_target - PBL_IF_ROUND_ELSE(VIEW_H, VIEW_H * 2 / 3);
-    prv_scroll_to(PBL_IF_ROUND_ELSE(y, y < s_tops[s_selected] ? s_tops[s_selected] - PAD - 1 : y), true);
+    prv_scroll_to(s_target - VIEW_H, true);
   } else if (s_selected > 0) {
-    prv_choose(s_selected - 1, s_selected, false);
+    prv_choose(s_selected - 1);
     prv_show_selected(true, true);
   }
 }
 
 static void prv_go_down(bool repeating) {
   if (prv_more_below()) {
-    prv_scroll_to(s_target + PBL_IF_ROUND_ELSE(VIEW_H, VIEW_H * 2 / 3), true);
+    prv_scroll_to(s_target + VIEW_H, true);
   } else if (!prv_newest()) {
-    prv_choose(s_selected + 1, s_selected, true);
+    prv_choose(s_selected + 1);
     prv_show_selected(false, true);
   } else if (!repeating) {
     stay();  // in the app, also when a message opened it
@@ -803,55 +826,37 @@ static void prv_tapped(const Recognizer *recognizer, RecognizerEvent event) {
     if (y >= s_tops[i] - GAP / 2 && y < prv_bottom(i) + GAP / 2) {
       const Message *m = &s_chat.messages[i];
       s_tapped = m->pic_h && y >= s_tops[i] + prv_head_h() && y < s_tops[i] + prv_head_h() + prv_picture_h(i) ? TAP_PHOTO : TAP_MESSAGE;
-      prv_choose(i, i, false);
-      prv_show_selected(false, PBL_IF_ROUND_ELSE(true, false));
+      prv_choose(i);
+      prv_show_selected(false, true);
       return;
     }
   }
 }
 
-#if defined(PBL_ROUND)
-// On by a screen: to more of the selected message, or to the last one that can be seen in that direction
+// On by a screen: to more of the selected message, or to the one next to this screen in that direction
 static void prv_turn(int by) {
+  if (!by) {
+    prv_scroll_to(s_pan_from, true);
+    return;
+  }
   if (by > 0 ? prv_more_below() : prv_more_above()) {
     prv_scroll_to(s_pan_from + by * VIEW_H, true);
     return;
   }
-  int to = s_selected + by;
-  if (!by || to < 0 || to >= s_chat.count) {
+  const int16_t screen = s_pan_from + by * VIEW_H;
+  int to = -1;
+  for (int i = 0; screen >= 0 && screen <= s_max && i < s_chat.count; i++) {
+    if (prv_first_screen(i) <= screen && prv_last_screen(i) >= screen && (to < 0 || by < 0)) {
+      to = i;  // the first one there going down, the last one going up
+    }
+  }
+  if (to < 0) {
     prv_scroll_to(s_pan_from, true);
     return;
   }
-  while (to + by >= 0 && to + by < s_chat.count &&
-         (by > 0 ? s_tops[to + by] + prv_head_h() < s_pan_from + VIEW_H : prv_bottom(to + by) > s_pan_from + prv_head_h())) {
-    to += by;
-  }
-  prv_choose(to, to, by < 0);
-  prv_show_selected(by < 0, true);
+  prv_choose(to);
+  prv_scroll_to(screen, true);
 }
-#else
-// The finger decides what is in view, so select something there
-static void prv_select_visible(void) {
-  if (s_chat.count && s_target == s_max && s_pan_from < s_max) {
-    prv_choose(s_chat.count - 1, s_chat.count - 1, true);  // back at the end, on the newest
-    prv_scroll_to(s_max, true);
-    return;
-  }
-  if (!s_chat.count || (prv_bottom(s_selected) > s_target + 8 && s_tops[s_selected] < s_target + VIEW_H - prv_head_h())) {
-    return;
-  }
-  const bool up = s_tops[s_selected] >= s_target;
-  for (int n = 0; n < s_chat.count; n++) {
-    const int i = up ? s_chat.count - 1 - n : n;
-    if (up ? prv_bottom(i) <= s_target + VIEW_H || s_tops[i] <= s_target : s_tops[i] >= s_target || prv_bottom(i) >= s_target + VIEW_H) {
-      prv_choose(i, i, up);
-      prv_scroll_to(s_target, true);
-      break;
-    }
-  }
-}
-
-#endif
 
 static void prv_panned(const Recognizer *recognizer, RecognizerEvent event) {
   const int16_t dy = pan_recognizer_get_delta_since_start(recognizer).y;
@@ -861,23 +866,15 @@ static void prv_panned(const Recognizer *recognizer, RecognizerEvent event) {
       s_pan_from = s_target;
       break;
     case RecognizerEvent_Updated:
-#if defined(PBL_ROUND)
-      if (s_chat.count) {
-        const int16_t up = s_tops[0] < s_pan_from ? BEYOND : 0, down = prv_bottom(s_chat.count - 1) > s_pan_from + VIEW_H ? BEYOND : 0;
-        prv_move(s_pan_from - (dy > up ? up : dy < -down ? -down : dy), false);
-      }
-#else
-      prv_move(s_pan_from - dy < 0 ? 0 : s_pan_from - dy > s_max ? s_max : s_pan_from - dy, false);
-#endif
+    {
+      // At most to the next screen, and not past the first or the last
+      const int16_t by = dy > VIEW_H ? VIEW_H : dy < -VIEW_H ? -VIEW_H : dy, to = s_pan_from - by;
+      prv_move(to < 0 ? 0 : to > s_max ? s_max : to, false);
       break;
+    }
     case RecognizerEvent_Completed: {
       const int16_t speed = pan_recognizer_get_velocity(recognizer).y;
-#if defined(PBL_ROUND)
       prv_turn(dy + speed / 4 > VIEW_H / 4 ? -1 : dy + speed / 4 < -VIEW_H / 4 ? 1 : 0);
-#else
-      prv_scroll_to(s_pan_from - dy - speed / 4, true);
-      prv_select_visible();
-#endif
       break;
     }
     default:
@@ -1055,11 +1052,8 @@ void chat_window_show(const Conversation *c) {
   }
   prv_push();
   if (found && window_is_loaded(s_window)) {
-    const int16_t y = s_tops[s_selected] + offset;
-    prv_scroll_to(PBL_IF_ROUND_ELSE((y < 0 ? 0 : y + VIEW_H / 2) / VIEW_H * VIEW_H, y), false);
-    if (s_heights[s_selected] <= VIEW_H) {
-      prv_show_selected(false, false);
-    }
+    prv_scroll_to(s_tops[s_selected] + offset + VIEW_H / 2, false);  // the same screen of it
+    prv_show_selected(false, false);
   }
   if (opened && !incoming && !opened_by_message()) {
     prv_read();  // somebody picked this chat to read it
