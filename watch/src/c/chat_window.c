@@ -211,9 +211,13 @@ static void prv_layout(void) {
   const int16_t picture = prv_picture_h(s_selected), least = prv_head_h() + (picture ? picture : look()->active_h * 3 / 2);
   // In the middle if others have room above and below, else where the one before can be seen
   int16_t y = FIRST + EDGES + (room <= 0 ? 0 : room / 2 < other && room >= other ? room : room / 2);
+  int16_t fits = FIRST + EDGES;  // the lowest place where all of it can be seen
   for (int tries = 0; tries < 5; tries++) {
     prv_place(y, false);
     const int16_t over = prv_bottom(s_selected) - (FIRST + VIEW_H - EDGES);
+    if (over <= 0 && y > fits) {
+      fits = y;
+    }
     const int16_t above = s_tops[0] - FIRST - EDGES, below = s_max + VIEW_H - EDGES - prv_bottom(s_chat.count - 1);  // what stays empty
     int16_t to = y;
     if (room >= 0) {
@@ -232,7 +236,7 @@ static void prv_layout(void) {
   }
   prv_place(y, true);
   if (room >= 0 && prv_bottom(s_selected) > FIRST + VIEW_H - EDGES) {
-    prv_place(FIRST + EDGES, true);
+    prv_place(fits, true);  // further down its lines get shorter and it needs one more
   }
 }
 #else
@@ -637,7 +641,9 @@ static bool prv_too_soon(void) {
   time_t s;
   uint16_t ms;
   time_ms(&s, &ms);
-  return (s - s_shown_s) * 1000 + ms - s_shown_ms < 500;
+  // Seconds first: a chat picked from the list has no such time, and that many milliseconds don't fit into an int
+  const time_t past = s - s_shown_s;
+  return past >= 0 && past <= 1 && past * 1000 + ms - s_shown_ms < 500;
 }
 
 // The wearer has seen the messages, so the other Matrix apps may know. A message that opened the app is not
