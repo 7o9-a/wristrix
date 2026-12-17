@@ -9,9 +9,8 @@
 // others fill what is left above and below, always at the same distance. Only a message that is too long for one
 // screen moves by whole screens.
 //
-// The selected message has bigger letters and a frame. Its text stays on the background, for the contrast.
-// On a round screen the messages are bubbles: those of others on the left, with text that follows the edge, and
-// the wearer's own on the right, with text that begins at one straight line.
+// The selected message has bigger letters and a tint behind its name. Its text stays on the background, for the
+// contrast. Frames and names have one colour for the messages of others and a very different one for the wearer's own.
 
 #define HEAD_FONT PBL_IF_ROUND_ELSE(FONT_KEY_GOTHIC_18_BOLD, BIG ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD)
 #define HEAD_H PBL_IF_ROUND_ELSE(36, BIG ? 32 : 24)
@@ -24,10 +23,7 @@
 #define GAP (BIG ? 13 : 9)
 #define PAD (GAP / 2 - 1)     // the frame of the selected message is this far around it
 #define LINE (BIG ? 2 : 1)    // its width
-#define INDENT 20             // the wearer's own messages begin here, or further to the right if they are short
-#define INSIDE 7              // from the line around a bubble to its text
 #define FIRST (60 * VIEW_H)   // on a round screen: where the one begins on which the selected message does
-#define ROUNDING 18           // the radius of its corners
 
 static Window *s_window;
 static Layer *s_frame;         // header and what the buttons do
@@ -44,7 +40,7 @@ static int16_t s_tops[MAX_MESSAGES], s_heights[MAX_MESSAGES];
 static int16_t s_either[MAX_MESSAGES][2];           // heights when not selected and when selected
 #endif
 #if defined(PBL_COLOR)
-static GBitmap *s_tint;        // a lighter shade than the display has: every other pixel is the background
+static GBitmap *s_tint[2];     // for others and for the wearer: a lighter shade than the display has: every other pixel is the background
 #endif
 static int s_selected;
 static int16_t s_target;       // where the view is or is scrolling to
@@ -112,22 +108,11 @@ static GRect prv_line(int16_t y, int16_t h) {
 #endif
 }
 
-#if defined(PBL_ROUND)
-static GRect prv_own_line(int16_t y, int16_t h) {
-  GRect box = prv_line(y, h);
-  if (box.origin.x < INDENT) {
-    box.size.w -= INDENT - box.origin.x;
-    box.origin.x = INDENT;
-  }
-  return box;
-}
-#endif
-
 static RichLine prv_lines_of(int i) {
 #if defined(PBL_ROUND)
   s_lead_now = s_lead[i];
 #endif
-  return PBL_IF_ROUND_ELSE(s_chat.messages[i].flags & FLAG_OWN ? prv_own_line : prv_line, prv_line);
+  return prv_line;
 }
 
 static int16_t prv_height(int i, int16_t y, bool active) {
@@ -150,23 +135,29 @@ static int16_t prv_height(int i, int16_t y, bool active) {
 #define BEYOND (VIEW_H / 2)       // this much is laid out outside of the screen, for moving and dragging
 
 // Puts a message exactly above this place. Where it begins on the screen before, that is always possible. Else
-// the number of lines can change with the place, and the bubble gets a little more room inside.
-static void prv_place_above(int i, int16_t end) {
+// the number of lines can change with the place, and the message gets a little more room inside.
+static void prv_place_above(int i, int16_t end, bool exact) {
   s_lead[i] = 0;
   int16_t y = end - prv_height(i, EDGES, false), best = y, rest = VIEW_H;
-  for (int tries = 0; tries < 30 && rest; tries++) {
+  for (int tries = 0; tries < (exact ? 12 : 2) && rest; tries++) {
     const int16_t d = end - y - prv_height(i, y, false);
     if (d >= 0 && d < rest) {
       rest = d;
       best = y;
     }
+    if (y < FIRST && end > FIRST && d >= 0) {
+      break;
+    }
     y += d < 0 && d > -4 ? -4 : d;  // its end only moves once a line fits on the screen before
   }
-  if (rest && best < FIRST && end > FIRST) {
+  if (rest == VIEW_H) {
+    best = y;
+  }
+  if (exact && rest && best < FIRST && end > FIRST) {
     // It comes from the screen before: what is left goes above its first line here, as little as possible. That can
     // change the number of lines, too.
     int16_t lead = VIEW_H, at = best;
-    for (int16_t y = best + (rest < VIEW_H ? rest : 0), last = best - look()->text_h * 3 / 2; y > last; y--) {
+    for (int16_t y = best + (rest < VIEW_H ? rest : 0), last = best - look()->text_h * 3 / 2; y > last && lead > 4; y -= 4) {
       s_lead[i] = 0;
       const int16_t d = end - y - prv_height(i, y, false);
       if (d < 0 || d >= lead) {
@@ -185,7 +176,8 @@ static void prv_place_above(int i, int16_t end) {
   s_heights[i] = end - best;
 }
 
-static void prv_place(int16_t y) {
+// Not exact: good enough to see how much room there is
+static void prv_place(int16_t y, bool exact) {
   const int n = s_selected;
   s_tops[n] = y;
   s_lead[n] = 0;
@@ -199,7 +191,7 @@ static void prv_place(int16_t y) {
   for (int i = n - 1; i >= 0; i--) {
     const int16_t end = s_tops[i + 1] - GAP;
     if (end > FIRST - BEYOND) {
-      prv_place_above(i, end);
+      prv_place_above(i, end, exact);
     } else {
       s_heights[i] = prv_head_h();
       s_tops[i] = end - s_heights[i];
@@ -219,15 +211,9 @@ static void prv_layout(void) {
   const int16_t picture = prv_picture_h(s_selected), least = prv_head_h() + (picture ? picture : look()->active_h * 3 / 2);
   // In the middle if others have room above and below, else where the one before can be seen
   int16_t y = FIRST + EDGES + (room <= 0 ? 0 : room / 2 < other && room >= other ? room : room / 2);
-  for (int tries = 0;; tries++) {
-    prv_place(y);
+  for (int tries = 0; tries < 5; tries++) {
+    prv_place(y, false);
     const int16_t over = prv_bottom(s_selected) - (FIRST + VIEW_H - EDGES);
-    if (tries == 6) {
-      if (room >= 0 && over > 0) {
-        prv_place(FIRST + EDGES);
-      }
-      return;
-    }
     const int16_t above = s_tops[0] - FIRST - EDGES, below = s_max + VIEW_H - EDGES - prv_bottom(s_chat.count - 1);  // what stays empty
     int16_t to = y;
     if (room >= 0) {
@@ -240,9 +226,13 @@ static void prv_layout(void) {
     const int16_t last = FIRST + VIEW_H - least;  // the name stays with the first line or the picture
     to = to > last ? last : to < FIRST + EDGES ? FIRST + EDGES : to;
     if (abs(to - y) < 3) {
-      return;
+      break;
     }
     y = to;
+  }
+  prv_place(y, true);
+  if (room >= 0 && prv_bottom(s_selected) > FIRST + VIEW_H - EDGES) {
+    prv_place(FIRST + EDGES, true);
   }
 }
 #else
@@ -493,7 +483,7 @@ static void prv_title(int i, char *line, size_t size) {
   const bool own = m->flags & FLAG_OWN;
   char when[12];
   format_time(when, sizeof(when), m->at);
-  if (PBL_IF_ROUND_ELSE(own, false) || (!own && ((s_chat.flags & FLAG_DM) || !strcmp(m->sender, s_chat.name)))) {  // the side of a bubble says whose it is
+  if (!own && ((s_chat.flags & FLAG_DM) || !strcmp(m->sender, s_chat.name))) {
     snprintf(line, size, "%s", when);
   } else {
     // No room for a name and the time on the small screen
@@ -502,147 +492,55 @@ static void prv_title(int i, char *line, size_t size) {
 }
 
 #if defined(PBL_ROUND)
-static GRect prv_title_box(int16_t y) {
-  const int16_t on_screen = HEAD_H + y % VIEW_H, edge = round_inset(on_screen + prv_head_h() / 4, on_screen + prv_head_h()) + 5;
-  // Low on the screen the corner of the bubble reaches in further than the edge
-  const int16_t middle = on_screen - PAD + ROUNDING, row = ROUNDING - PAD - look()->small_h / 3;
-  const int16_t corner = round_inset_in(ROUNDING + 1, middle, middle) - ROUNDING + round_inset_of(ROUNDING, row > 0 ? row : 0) + 5;
-  const int16_t least = corner > FLOW ? corner : FLOW, inset = edge > least ? edge : least;
-  return GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, look()->small_h);
-}
-
-// The sides of a bubble, and where its lines and its picture begin
-typedef struct {
-  int16_t left, right, indent, picture;
-} Bubble;
-
 // A name that would be cut in half is left out
 static bool prv_titled(int i) {
   return s_tops[i] % VIEW_H + prv_head_h() <= VIEW_H;
 }
+#endif
 
-static Bubble prv_bubble(int i) {
-  const Message *m = &s_chat.messages[i];
-  const bool active = i == s_selected, own = m->flags & FLAG_OWN;
-  const char *text = message_text(&s_chat, i);
-  char title[SENDER_LEN + 16];
-  prv_title(i, title, sizeof(title));
-  const GRect box = prv_title_box(s_tops[i]);
-  const int16_t from = own && box.origin.x < INDENT ? INDENT : box.origin.x, middle = (PBL_DISPLAY_WIDTH - m->pic_w) / 2;
-  int16_t w = graphics_text_layout_get_content_size(title, fonts_get_system_font(look()->small), GRect(0, 0, 1000, 60),
-                                                    GTextOverflowModeWordWrap, GTextAlignmentLeft).w + 2;
-  w += m->flags & FLAG_UNREAD ? look_draw_dot(NULL, box, look()->small_h, GColorClear).origin.x - box.origin.x : 0;
-  int16_t slack = box.origin.x + box.size.w - from - w, end = from + w;
-  const bool titled = prv_titled(i) && s_tops[i] >= s_min;
-  if (text[0]) {
-    int16_t free, last;
-    const char *font = active ? look()->active : look()->text;
-    const int16_t line_h = active ? look()->active_h : look()->text_h, y = s_tops[i] + prv_head_h() + prv_picture_h(i);
-    rich_extent(text, font, line_h, y, prv_lines_of(i), s_min, s_max + VIEW_H, &free, &last);
-    if (!last && !titled && !m->pic_h) {  // nothing can be seen but a piece of the bubble
-      rich_extent(text, font, line_h, y, prv_lines_of(i), 0, INT16_MAX, &free, &last);
-    }
-    if (last) {
-      slack = free < slack || !titled ? free : slack;
-      end = last > end || !titled ? last : end;
-    }
-  }
-  if (!own) {
-    end = m->pic_h && middle + m->pic_w > end ? middle + m->pic_w : end;
-    return (Bubble){.left = 0, .right = end + INSIDE < PBL_DISPLAY_WIDTH ? end + INSIDE : PBL_DISPLAY_WIDTH, .picture = middle};
-  }
-  // As far to the right as the widest line allows
-  Bubble b = {.right = PBL_DISPLAY_WIDTH, .indent = INDENT + (slack > 0 ? slack : 0)};
-  if (m->pic_h) {
-    const GRect room = prv_line(s_tops[i] + prv_head_h() + 3, m->pic_h);
-    const int16_t furthest = room.origin.x + room.size.w - m->pic_w;
-    b.picture = furthest > middle ? furthest : middle;
-    b.indent = b.picture < b.indent ? b.picture : b.indent;
-    b.picture = b.indent > middle ? b.indent : b.picture;
-  }
-  b.left = b.indent - INSIDE;
-  return b;
-}
-
-// The line around a bubble. Its shape is what a disc can reach that rolls around inside of it and of the screen. So
-// all corners are equally round, also where a side follows the edge. The inner side of the line is the same with a
-// smaller disc, which makes the line equally thick everywhere.
-static uint8_t s_edge[VIEW_H + 2 * ROUNDING];  // where the middle of the disc can be in each row, from the edge
-
-static int16_t prv_reach(int16_t side, int16_t first, int16_t last, int16_t row, const uint8_t *disc, int16_t radius) {
-  int16_t reach = PBL_DISPLAY_WIDTH;
-  const int16_t to = row + radius < last ? row + radius : last;
-  for (int16_t y = row - radius > first ? row - radius : first; y <= to; y++) {
-    const int16_t x = (s_edge[y + ROUNDING] > side ? s_edge[y + ROUNDING] : side) - disc[abs(y - row)];
-    reach = x < reach ? x : reach;
-  }
-  return reach;
-}
-
-static void prv_draw_bubble(GContext *ctx, int i, const Bubble *b, int16_t screen) {
-  const bool selected = i == s_selected;
-  const int16_t thick = selected ? LINE + 1 : 1, top = s_tops[i] - PAD - screen, bottom = prv_bottom(i) + PAD - screen;
-  const int16_t from = top > 0 ? top : 0, to = bottom < VIEW_H ? bottom : VIEW_H, tinted = top + PAD + prv_head_h();
-  int16_t radius = ROUNDING;
-  radius = bottom - top < 2 * radius + 1 ? (bottom - top - 1) / 2 : radius;
-  radius = b->right - b->left < 2 * radius + 1 ? (b->right - b->left - 1) / 2 : radius;
-  if (radius <= thick || from >= to) {
-    return;
-  }
-  uint8_t outer[ROUNDING + 1], inner[ROUNDING + 1];
-  for (int16_t n = 0; n <= radius; n++) {
-    outer[n] = radius - round_inset_of(radius, n);
-    inner[n] = n <= radius - thick ? radius - thick - round_inset_of(radius - thick, n) : 0;
-  }
-  const int16_t first = top + radius > -ROUNDING ? top + radius : -ROUNDING;
-  const int16_t last = bottom - 1 - radius < VIEW_H + ROUNDING - 1 ? bottom - 1 - radius : VIEW_H + ROUNDING - 1;
-  for (int16_t y = first; y <= last; y++) {
-    s_edge[y + ROUNDING] = round_inset_in(radius + 1, HEAD_H + y, HEAD_H + y + 1);
-  }
-  if (s_tint && selected && tinted > from) {
-    graphics_draw_bitmap_in_rect(ctx, s_tint, GRect(b->left, screen + from, b->right - b->left, tinted - from));
-  }
-  const int16_t side = b->left + radius, other = PBL_DISPLAY_WIDTH - b->right + radius;
-  for (int16_t y = from; y < to; y++) {
-    const int16_t left = prv_reach(side, first, last, y, outer, radius), right = PBL_DISPLAY_WIDTH - prv_reach(other, first, last, y, outer, radius);
-    if (selected && y < tinted) {
-      graphics_context_set_fill_color(ctx, colours()->back);
-      graphics_fill_rect(ctx, GRect(b->left, screen + y, left - b->left, 1), 0, GCornerNone);
-      graphics_fill_rect(ctx, GRect(right, screen + y, b->right - right, 1), 0, GCornerNone);
-    }
-    graphics_context_set_fill_color(ctx, s_chat.messages[i].flags & FLAG_OWN ? colours()->mine : colours()->theirs);
-    if (y < top + thick || y >= bottom - thick) {
-      graphics_fill_rect(ctx, GRect(left, screen + y, right - left, 1), 0, GCornerNone);
-      continue;
-    }
-    const int16_t in = prv_reach(side, first, last, y, inner, radius - thick),
-                  out = PBL_DISPLAY_WIDTH - prv_reach(other, first, last, y, inner, radius - thick);
-    graphics_fill_rect(ctx, GRect(left, screen + y, in - left, 1), 0, GCornerNone);
-    graphics_fill_rect(ctx, GRect(out, screen + y, right - out, 1), 0, GCornerNone);
-  }
+#if defined(PBL_COLOR)
+static GColor prv_line_colour(int i) {
+  return s_chat.messages[i].flags & FLAG_OWN ? colours()->own_mark : colours()->mark;
 }
 #endif
 
-#if !defined(PBL_ROUND)
-// Around the selected message
+// The frame of a message. On a round screen every one has it, as wide as the screen, and the selected one a thicker one.
 static void prv_draw_mark(GContext *ctx, int i) {
   const int16_t top = s_tops[i] - PAD, h = s_heights[i] + 2 * PAD, head = prv_head_h() + PAD;
+#if defined(PBL_ROUND)
+  const GRect box = GRect(0, top, PBL_DISPLAY_WIDTH, h);
+#else
   const GRect text = prv_text_box(0, 0), box = GRect(text.origin.x - 5, top, text.size.w + 8, h);
+#endif
   const GRect name = GRect(box.origin.x, top, box.size.w, head);
 #if defined(PBL_COLOR)
-  if (s_tint) {
-    graphics_draw_bitmap_in_rect(ctx, s_tint, name);
+  GBitmap *tint = s_tint[!!(s_chat.messages[i].flags & FLAG_OWN)];
+  if (tint && i == s_selected) {
+    graphics_draw_bitmap_in_rect(ctx, tint, name);
   }
+  graphics_context_set_fill_color(ctx, prv_line_colour(i));
+  graphics_context_set_stroke_color(ctx, prv_line_colour(i));
 #else
   graphics_context_set_fill_color(ctx, GColorBlack);
   graphics_fill_rect(ctx, name, 4, GCornersTop);
+  graphics_context_set_stroke_color(ctx, GColorBlack);
 #endif
-  graphics_context_set_stroke_color(ctx, colours()->mark);
+#if defined(PBL_ROUND)
+  const int16_t line = i == s_selected ? LINE + 1 : 1, seen = s_target - BEYOND;
+  graphics_fill_rect(ctx, GRect(0, top, box.size.w, line), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(0, top + h - line, box.size.w, line), 0, GCornerNone);
+  // Along the edge of the screen, and only where it can be seen
+  for (int16_t y = top > seen ? top : seen; y < top + h && y < seen + VIEW_H + 2 * BEYOND; y++) {
+    const int16_t on_screen = HEAD_H + y % VIEW_H, x = round_inset(on_screen, on_screen), w = line + 1;
+    graphics_fill_rect(ctx, GRect(x, y, w, 1), 0, GCornerNone);
+    graphics_fill_rect(ctx, GRect(PBL_DISPLAY_WIDTH - x - w, y, w, 1), 0, GCornerNone);
+  }
+#else
   for (int n = 0; n < LINE; n++) {
     graphics_draw_round_rect(ctx, grect_inset(box, GEdgeInsets(n)), 4 - n);
   }
-}
 #endif
+}
 
 static void prv_draw_picture(GContext *ctx, const Message *m, int16_t x, int16_t y) {
   GRect box = GRect(x, y, m->pic_w, m->pic_h);
@@ -670,20 +568,13 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   char line[SENDER_LEN + 16];
   prv_title(i, line, sizeof(line));
   GFont font = fonts_get_system_font(look()->small);
-#if defined(PBL_ROUND)
-  const Bubble bubble = prv_bubble(i);
-  const int16_t picture_x = bubble.picture;
-  const int16_t seen = -layer_get_frame(layer).origin.y;
-  for (int16_t screen = seen / VIEW_H * VIEW_H; screen < seen + VIEW_H; screen += VIEW_H) {  // two while moving
-    prv_draw_bubble(ctx, i, &bubble, screen);
-  }
-  GRect box = prv_title_box(y);
-  if (box.origin.x < bubble.indent) {
-    box.size.w -= bubble.indent - box.origin.x;
-    box.origin.x = bubble.indent;
-  }
-#else
   GRect box = prv_text_box(y, look()->small_h);
+#if defined(PBL_ROUND)
+  const int16_t picture_x = (PBL_DISPLAY_WIDTH - m->pic_w) / 2;
+  prv_draw_mark(ctx, i);
+  const int16_t on_screen = HEAD_H + y % VIEW_H, edge = round_inset(on_screen + head / 4, on_screen + head) + 5, inset = edge > FLOW ? edge : FLOW;
+  box = GRect(inset, y, PBL_DISPLAY_WIDTH - 2 * inset, look()->small_h);
+#else
   const int16_t picture_x = box.origin.x;
   if (selected) {
     prv_draw_mark(ctx, i);
@@ -692,7 +583,7 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
     graphics_fill_rect(ctx, GRect(box.origin.x, prv_bottom(i) + GAP / 2, box.size.w, 1), 0, GCornerNone);
   }
 #endif
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->grey : colours()->name,
+  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(selected ? colours()->text : own ? colours()->own_name : colours()->name,
                                                          selected ? GColorWhite : GColorBlack));
   box.origin.y -= look()->small_h / 10;
   if (PBL_IF_ROUND_ELSE(prv_titled(i), true)) {
@@ -710,8 +601,8 @@ static void prv_draw_message(GContext *ctx, const Layer *layer, int i) {
   const int16_t before = head + prv_picture_h(i);
   graphics_context_set_text_color(ctx, colours()->text);
   if (PBL_IF_ROUND_ELSE(true, rich_is(text))) {
-    rich_draw(ctx, layer, text, selected ? look()->active : look()->text, selected ? look()->active_h : look()->text_h, y + before, prv_lines_of(i),
-              PBL_IF_ROUND_ELSE(bubble.indent, 0), HEAD_H, HEAD_H + VIEW_H);
+    rich_draw(ctx, layer, text, selected ? look()->active : look()->text, selected ? look()->active_h : look()->text_h, y + before, prv_lines_of(i), own,
+              HEAD_H, HEAD_H + VIEW_H);
     return;
   }
   graphics_draw_text(ctx, text, fonts_get_system_font(selected ? look()->active : look()->text), prv_text_box(y + before - 2, s_heights[i] + look()->active_h),
@@ -729,7 +620,7 @@ static void prv_draw_content(Layer *layer, GContext *ctx) {
   }
   for (int i = 0; i < s_chat.count; i++) {
 #if defined(PBL_ROUND)
-    const int16_t least = s_moving ? 0 : ROUNDING;  // not just a piece of a line
+    const int16_t least = s_moving ? 0 : GAP * 3 / 2;  // not just a piece of a line
 #else
     const int16_t least = -GAP;
 #endif
@@ -1023,8 +914,11 @@ static void prv_listen_to_touch(void *data) {
 static void prv_colour(void) {
   window_set_background_color(s_window, colours()->back);
 #if defined(PBL_COLOR)
-  for (int i = 0; s_tint && i < 64; i++) {
-    gbitmap_get_data(s_tint)[i / 8 * gbitmap_get_bytes_per_row(s_tint) + i % 8] = ((i / 8 + i) % 2 ? colours()->back : colours()->soft).argb;
+  for (int n = 0; n < 2; n++) {
+    const GColor soft = n ? colours()->own_soft : colours()->soft;
+    for (int i = 0; s_tint[n] && i < 64; i++) {
+      gbitmap_get_data(s_tint[n])[i / 8 * gbitmap_get_bytes_per_row(s_tint[n]) + i % 8] = ((i / 8 + i) % 2 ? colours()->back : soft).argb;
+    }
   }
 #endif
 }
@@ -1036,7 +930,8 @@ static void prv_load(Window *window) {
   s_content = layer_create(GRect(0, 0, b.size.w, VIEW_H));
   layer_set_update_proc(s_content, prv_draw_content);
 #if defined(PBL_COLOR)
-  s_tint = gbitmap_create_blank(GSize(8, 8), GBitmapFormat8Bit);
+  s_tint[0] = gbitmap_create_blank(GSize(8, 8), GBitmapFormat8Bit);
+  s_tint[1] = gbitmap_create_blank(GSize(8, 8), GBitmapFormat8Bit);
 #endif
   layer_add_child(s_view, s_content);
   layer_add_child(root, s_view);
@@ -1090,9 +985,11 @@ static void prv_unload(Window *window) {
   layer_destroy(s_content);
   layer_destroy(s_view);
 #if defined(PBL_COLOR)
-  if (s_tint) {
-    gbitmap_destroy(s_tint);
-    s_tint = NULL;
+  for (int n = 0; n < 2; n++) {
+    if (s_tint[n]) {
+      gbitmap_destroy(s_tint[n]);
+      s_tint[n] = NULL;
+    }
   }
 #endif
   window_destroy(window);

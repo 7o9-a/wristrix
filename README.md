@@ -140,7 +140,8 @@ Watches with a touchscreen have a keyboard (*Type* in the reply menu), with umla
 correct a miss: a key counts when you let go. Back keeps what you have typed.
 
 A dot marks unread messages, in the list of chats and inside a chat. In an open chat the dots stay, so that you can see what
-is new; they are gone the next time you open it. On the Pebble Round 2 messages are bubbles, your own on the right.
+is new; they are gone the next time you open it. Your own messages have
+a frame in another colour than those of others.
 
 Formatting is shown as in other Matrix apps: bold, italic, struck out, links, lists, quotes and code. Spoilers stay hidden.
 

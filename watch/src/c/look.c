@@ -38,20 +38,20 @@ const Colours *colours(void) {
 
 #if defined(PBL_COLOR)
 // The accent colours of the system (Settings > Themes), after our own green. With each a lighter one that
-// goes with dark, a darker one that can be read on white, and one for lines that can be seen on black and white.
+// goes with dark, and a darker one that can be read on white.
 // The system keeps the wearer's choice from apps: they get black. So that is a setting.
-static const uint8_t s_accents[][4] = {
-  {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8, GColorJaegerGreenARGB8},
-  {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8, GColorSunsetOrangeARGB8},
-  {GColorChromeYellowARGB8, GColorPastelYellowARGB8, GColorWindsorTanARGB8, GColorChromeYellowARGB8},
-  {GColorYellowARGB8, GColorPastelYellowARGB8, GColorArmyGreenARGB8, GColorLimerickARGB8},
-  {GColorGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8, GColorIslamicGreenARGB8},
-  {GColorCyanARGB8, GColorCelesteARGB8, GColorMidnightGreenARGB8, GColorTiffanyBlueARGB8},
-  {GColorVividCeruleanARGB8, GColorCelesteARGB8, GColorCobaltBlueARGB8, GColorVividCeruleanARGB8},
-  {GColorBabyBlueEyesARGB8, GColorBabyBlueEyesARGB8, GColorDukeBlueARGB8, GColorVeryLightBlueARGB8},
-  {GColorLavenderIndigoARGB8, GColorRichBrilliantLavenderARGB8, GColorIndigoARGB8, GColorLavenderIndigoARGB8},
-  {GColorShockingPinkARGB8, GColorRichBrilliantLavenderARGB8, GColorPurpleARGB8, GColorShockingPinkARGB8},
-  {GColorBrilliantRoseARGB8, GColorMelonARGB8, GColorJazzberryJamARGB8, GColorBrilliantRoseARGB8},
+static const uint8_t s_accents[][3] = {
+  {GColorJaegerGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
+  {GColorSunsetOrangeARGB8, GColorMelonARGB8, GColorDarkCandyAppleRedARGB8},
+  {GColorChromeYellowARGB8, GColorPastelYellowARGB8, GColorWindsorTanARGB8},
+  {GColorYellowARGB8, GColorPastelYellowARGB8, GColorArmyGreenARGB8},
+  {GColorGreenARGB8, GColorMintGreenARGB8, GColorDarkGreenARGB8},
+  {GColorCyanARGB8, GColorCelesteARGB8, GColorMidnightGreenARGB8},
+  {GColorVividCeruleanARGB8, GColorCelesteARGB8, GColorCobaltBlueARGB8},
+  {GColorBabyBlueEyesARGB8, GColorBabyBlueEyesARGB8, GColorDukeBlueARGB8},
+  {GColorLavenderIndigoARGB8, GColorRichBrilliantLavenderARGB8, GColorIndigoARGB8},
+  {GColorShockingPinkARGB8, GColorRichBrilliantLavenderARGB8, GColorPurpleARGB8},
+  {GColorBrilliantRoseARGB8, GColorMelonARGB8, GColorJazzberryJamARGB8},
 };
 #endif
 
@@ -153,17 +153,20 @@ static void prv_mix(void) {
   }
   const GColor accent = (GColor){.argb = s_accents[s_colour][0]}, light = (GColor){.argb = s_accents[s_colour][1]},
                dark = (GColor){.argb = s_accents[s_colour][2]};
+  const bool warm = s_colour >= 5 && s_colour <= 8;  // orange goes with the blue ones, blue with all others
   s_colours = (Colours){
     .accent = accent, .on_accent = s_colour ? gcolor_legible_over(accent) : GColorWhite,
     .back = night ? GColorBlack : GColorWhite, .text = night ? GColorWhite : GColorBlack,
     .soft = night ? dark : light, .on_soft = night ? GColorWhite : dark,
     .mark = night || !s_colour ? accent : dark,
-    .mine = night ? light : dark, .theirs = (GColor){.argb = s_accents[s_colour][3]},
+    .own_soft = warm ? (night ? GColorWindsorTan : GColorRajah) : night ? GColorCobaltBlue : GColorBabyBlueEyes,
+    .own_mark = warm ? GColorOrange : night ? GColorPictonBlue : GColorBlueMoon,
+    .own_name = warm ? (night ? GColorRajah : GColorWindsorTan) : night ? GColorPictonBlue : GColorCobaltBlue,
     .name = night ? light : dark, .grey = night ? GColorLightGray : GColorDarkGray, .line = night ? GColorDarkGray : GColorLightGray,
   };
 #else
   s_colours = (Colours){.accent = GColorBlack, .on_accent = GColorWhite, .back = GColorWhite, .text = GColorBlack, .soft = GColorWhite,
-                        .on_soft = GColorBlack, .mark = GColorBlack, .mine = GColorBlack, .theirs = GColorBlack, .name = GColorBlack, .grey = GColorBlack, .line = GColorLightGray};
+                        .on_soft = GColorBlack, .mark = GColorBlack, .own_soft = GColorWhite, .own_mark = GColorBlack, .own_name = GColorBlack, .name = GColorBlack, .grey = GColorBlack, .line = GColorLightGray};
 #endif
 }
 
@@ -235,16 +238,6 @@ int16_t round_inset_in(int16_t margin, int16_t top, int16_t bottom) {
   return far >= r ? middle : middle - prv_sqrt(r * r - far * far);
 #else
   return margin;
-#endif
-}
-
-// How much shorter a row of a disc is than the one in the middle, this far from that
-int16_t round_inset_of(int16_t radius, int16_t row) {
-#if defined(PBL_ROUND)
-  const int32_t wide = 2 * radius + 1;  // twice, as the middle row has a height
-  return (wide - prv_sqrt(wide * wide - 4 * row * row)) / 2;
-#else
-  return 0;
 #endif
 }
 
