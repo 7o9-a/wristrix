@@ -369,8 +369,11 @@ Core.prototype.dark = function () {
   return dark === '1' ? 1 : dark === '0' ? 0 : 2;
 };
 
+// Vibrate when a message comes in. On unless turned off.
+Core.prototype.vibe = function () { return this.storage.getItem('vibe') !== '0'; };
+
 Core.prototype.look = function () {
-  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) + (this.dark() === 1 ? 8 : 0) + 16 * this.colour() + (this.dark() === 2 ? 256 : 0) }], 'look');
+  this.queue.push([{ Type: P.Type.LOOK, Flags: this.size() + (this.left() ? 4 : 0) + (this.dark() === 1 ? 8 : 0) + 16 * this.colour() + (this.dark() === 2 ? 256 : 0) + (this.vibe() ? 0 : 512) }], 'look');
 };
 
 Core.prototype.find = function (said) {
@@ -420,9 +423,13 @@ Core.prototype.onPageMessage = function (m, respond) {
     this.storage.setItem('dark', m.dark === 2 ? '' : m.dark ? '1' : '0');
     this.look();
   }
+  if (m && m.type === 'vibe') {
+    this.storage.setItem('vibe', m.vibe ? '' : '0');
+    this.look();
+  }
   respond({ server: this.hasServer() ? this.server() : '', linked: !!this.token(), code: this.pairing && this.pairing.code || '',
     lang: this.lang, size: this.size(), left: this.left(),
-    colours: this.box && this.box.colors > 2, colour: this.colour(), dark: this.dark() });
+    colours: this.box && this.box.colors > 2, colour: this.colour(), dark: this.dark(), vibe: this.vibe() });
 };
 
 module.exports = { Core: Core };

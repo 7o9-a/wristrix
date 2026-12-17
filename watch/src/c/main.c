@@ -72,7 +72,9 @@ void stay(void) {
 
 static void prv_alert(void) {
   if (!quiet_time_is_active()) {
-    vibes_short_pulse();
+    if (look_vibe()) {
+      vibes_short_pulse();
+    }
     light_enable_interaction();
   }
 }

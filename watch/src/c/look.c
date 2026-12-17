@@ -8,6 +8,7 @@
 #define KEY_COLOUR 5
 #define KEY_LIKE_WATCH 6
 #define KEY_TRYING 7  // set while the system's dark mode is asked for the first time
+#define KEY_VIBE 8    // vibrate when a message comes in
 #define EDGE 6  // between text and the edge of a round screen
 
 // Bold wherever it fits: thin strokes are hard to read on these displays
@@ -25,6 +26,7 @@ static const Look s_looks[SIZE_COUNT] = {
 };
 static uint8_t s_size = SIZE_MEDIUM;
 static bool s_left, s_dark, s_like_watch;
+static bool s_vibe = true;
 static uint8_t s_colour;
 static Colours s_colours;
 
@@ -177,6 +179,7 @@ void look_load(void) {
   s_left = persist_read_bool(KEY_LEFT);
   s_dark = persist_read_bool(KEY_DARK);
   s_colour = persist_read_int(KEY_COLOUR);
+  s_vibe = persist_exists(KEY_VIBE) ? persist_read_bool(KEY_VIBE) : true;
   s_like_watch = persist_exists(KEY_LIKE_WATCH) ? persist_read_bool(KEY_LIKE_WATCH) : !persist_exists(KEY_DARK);
   s_table = persist_read_int(KEY_TRYING) == 1 ? NULL : prv_table();
   if (s_table) {
@@ -196,8 +199,9 @@ void look_load(void) {
 bool look_set(int flags) {
   const int size = flags & 3;
   const bool left = flags & LOOK_LEFT, dark = flags & LOOK_DARK, like_watch = flags & LOOK_LIKE_WATCH;
+  const bool vibe = !(flags & LOOK_VIBE_OFF);
   const uint8_t colour = (flags / LOOK_COLOUR) % 16;
-  if (size >= SIZE_COUNT || (size == s_size && left == s_left && dark == s_dark && colour == s_colour && like_watch == s_like_watch)) {
+  if (size >= SIZE_COUNT || (size == s_size && left == s_left && dark == s_dark && colour == s_colour && like_watch == s_like_watch && vibe == s_vibe)) {
     return false;
   }
   s_size = size;
@@ -205,6 +209,8 @@ bool look_set(int flags) {
   s_dark = dark;
   s_colour = colour;
   s_like_watch = like_watch;
+  s_vibe = vibe;
+  persist_write_bool(KEY_VIBE, vibe);
   persist_write_bool(KEY_LIKE_WATCH, like_watch);
   persist_write_int(KEY_SIZE, size);
   persist_write_bool(KEY_LEFT, left);
@@ -218,6 +224,10 @@ bool look_set(int flags) {
 // action_bar_layer_is_on_left(), which the SDK does not have yet. Until then it is a setting.
 bool look_left(void) {
   return s_left;
+}
+
+bool look_vibe(void) {
+  return s_vibe;
 }
 
 #if defined(PBL_ROUND)

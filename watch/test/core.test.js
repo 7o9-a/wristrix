@@ -167,6 +167,10 @@ test('finds people, answers one message and passes on the text size', async () =
   assert.equal(t.page({ type: 'dark', dark: 2 }).dark, 2);
   await t.settle();
   assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 6 * 16 + 256 });
+  assert.equal(t.page({ type: 'get' }).vibe, true);
+  assert.equal(t.page({ type: 'vibe', vibe: false }).vibe, false);
+  await t.settle();
+  assert.deepEqual(t.sent.at(-1), { Type: P.Type.LOOK, Flags: 6 + 6 * 16 + 256 + 512 });
 });
 
 test('marks favourites and leaves out what does not fit on a small watch', () => {

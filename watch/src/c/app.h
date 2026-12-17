@@ -139,6 +139,7 @@ void look_load(void);
 #define LOOK_DARK 8
 #define LOOK_COLOUR 16      // times the number of the colour
 #define LOOK_LIKE_WATCH 256  // dark when the watch is: LOOK_DARK is ignored
+#define LOOK_VIBE_OFF 512   // no vibration when a message comes in
 typedef struct {
   GColor accent, on_accent;   // bars, buttons and the selected row
   GColor back, text;          // messages
@@ -150,6 +151,7 @@ typedef struct {
 const Colours *colours(void);
 bool look_set(int flags);  // returns true if it changed
 bool look_left(void);
+bool look_vibe(void);  // vibrate when a message comes in
 // One or two lines in a menu row. On a round screen each begins where the edge is at that height.
 void look_draw_row(GContext *ctx, const Layer *cell, const char *title, const char *sub, GColor dot);
 GRect look_draw_dot(GContext *ctx, GRect line, int16_t line_h, GColor dot);
