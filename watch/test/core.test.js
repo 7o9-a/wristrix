@@ -264,6 +264,21 @@ test('without an address the watch points to the settings', async () => {
   assert.equal(t.sent.at(-1).Type, P.Type.PAIR);
 });
 
+test('messages never go through the internet unencrypted', async () => {
+  const t = setup({}, { server: 'http://pebble.example.org:8080/' });
+  assert.equal(t.core.server(), 'https://pebble.example.org:8080');  // stored by an older version
+  const enter = server => t.page({ type: 'server', server }).server;
+  for (const [typed, used] of [['http://pebble.example.org', 'https://pebble.example.org'], ['HTTP://Pebble.example.org/', 'https://Pebble.example.org'],
+    ['http://10.example.org', 'https://10.example.org'], ['http://8.8.8.8:8080', 'https://8.8.8.8:8080'], ['http://172.32.0.1', 'https://172.32.0.1'],
+    ['http://localhost:1@example.org', 'https://localhost:1@example.org'], ['http://fd.example.org', 'https://fd.example.org'], ['http://[2001:db8::1]', 'https://[2001:db8::1]']]) {
+    assert.equal(enter(typed), used);
+  }
+  for (const home of ['http://demo:8080', 'http://localhost', 'http://192.168.1.5:8080', 'http://10.0.0.2', 'http://172.16.0.9', 'http://nas.local:8080', 'http://[fd00::2]:8080']) {
+    assert.equal(enter(home), home);
+  }
+  await t.settle();
+});
+
 test('sends the part of a photo that is in view, and only the last one asked for', async () => {
   const route = (x) => 'GET chats/7/picture/3?w=520&h=390&x=' + x + '&y=10&cw=260&ch=250&colors=16&latin=1';
   const bytes = Buffer.alloc(2500, 7), part = [200, { w: 260, h: 250, data: bytes.toString('base64') }];

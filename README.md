@@ -29,7 +29,8 @@ More in [Privacy](PRIVACY.md).
 
 ## Run a bridge
 
-You need Docker and an https address for the bridge, such as `pebble.example.org`.
+You need Docker and an https address for the bridge, such as `pebble.example.org`. The watch app uses plain http only for
+addresses in your home network.
 
 **1. Settings.** Use your own address and homeserver (the part after the colon in `@anna:example.org`). Run this only
 once, because it also makes the key that protects stored logins.

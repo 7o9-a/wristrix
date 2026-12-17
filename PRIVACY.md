@@ -9,6 +9,9 @@ is also the one to ask about your data.
 **The watch and the phone** keep what they need: the address of your bridge, a key to sign in there, your settings, and on the
 watch the names and last messages of your recent chats.
 
+**On the way** between your phone and the bridge, everything is encrypted (https). Only a bridge in your own home network may be
+reached without it.
+
 **Others involved:**
 - Your Matrix homeserver stores your messages, as with every Matrix app. Encrypted ones stay encrypted there.
 - What you speak is turned into text by the speech recognition set up in the Pebble app.

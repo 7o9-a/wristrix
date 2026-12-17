@@ -6,6 +6,17 @@ var P = require('./protocol');
 var BUILT_IN_SERVER = 'https://bridge.invalid';
 var COLOURS = 11;
 
+// Messages never cross the internet unencrypted: http is only for a bridge in the same home network. Also in plugin.js.
+function secure(address) {
+  var host = /^http:\/\/([^\/?#]*)/i.exec(address);
+  if (!host) return address;
+  host = host[1].toLowerCase();
+  var name = host.replace(/:\d*$/, '');
+  var home = host.indexOf('@') < 0 && (/^[a-z0-9-]+$/.test(name) || /\.(local|lan|internal|home\.arpa)$/.test(name) ||
+    /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3})+$/.test(name) || /^\[(::1|f[cd][0-9a-f:]+|fe80:[0-9a-f:]+)\]$/.test(name));
+  return home ? address : 'https' + address.slice(4);
+}
+
 function Core(deps) {
   this.storage = deps.storage;
   this.request = deps.request;      // function(method, url, token, body, callback(status, json))
@@ -28,7 +39,7 @@ function Core(deps) {
 }
 
 Core.prototype.server = function () {
-  return (this.storage.getItem('server') || BUILT_IN_SERVER).replace(/\/+$/, '');
+  return secure((this.storage.getItem('server') || BUILT_IN_SERVER).replace(/\/+$/, ''));
 };
 
 Core.prototype.token = function () { return this.storage.getItem('token') || ''; };
@@ -382,7 +393,8 @@ Core.prototype.onPageMessage = function (m, respond) {
   }
   if (m && m.type === 'server') {
     var server = String(m.server || '').trim().replace(/\/+$/, '');
-    if (server && !/^https?:\/\//.test(server)) server = 'https://' + server;
+    if (server && !/^https?:\/\//i.test(server)) server = 'https://' + server;
+    server = secure(server);
     if (server !== this.server()) {
       this.storage.setItem('server', server);
       this.storage.removeItem('token');

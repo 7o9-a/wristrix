@@ -14,8 +14,19 @@ var TEXT = {
   de: { reply: 'Antworten', sent: 'Gesendet', failed: 'Nicht gesendet', unread: 'Matrix' }
 };
 
+// The same as in core.js: http only in the same home network
+function secure(address) {
+  var host = /^http:\/\/([^\/?#]*)/i.exec(address);
+  if (!host) return address;
+  host = host[1].toLowerCase();
+  var name = host.replace(/:\d*$/, '');
+  var home = host.indexOf('@') < 0 && (/^[a-z0-9-]+$/.test(name) || /\.(local|lan|internal|home\.arpa)$/.test(name) ||
+    /^(127|10|192\.168|169\.254|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3})+$/.test(name) || /^\[(::1|f[cd][0-9a-f:]+|fe80:[0-9a-f:]+)\]$/.test(name));
+  return home ? address : 'https' + address.slice(4);
+}
+
 function api(method, path, body) {
-  var server = (localStorage.getItem('server') || BUILT_IN_SERVER).replace(/\/+$/, '');
+  var server = secure((localStorage.getItem('server') || BUILT_IN_SERVER).replace(/\/+$/, ''));
   var options = { method: method, headers: { Authorization: 'Bearer ' + localStorage.getItem('token') } };
   if (body) {
     options.headers['Content-Type'] = 'application/json';

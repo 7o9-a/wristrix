@@ -70,3 +70,9 @@ test('reply and reaction reach the bridge once', async () => {
   assert.equal(JSON.parse(react.requests[0].options.body).msg, 11);
   assert.equal(react.ok.text, 'Gesendet');
 });
+
+test('the plugin does not use http on the internet either', async () => {
+  const ask = async server => (await run('source', {}, { token: 'tok', seq: '4', server }, () => ({ seq: 4, unread: 0, messages: [] }))).requests[0].url.split('/api/')[0];
+  assert.equal(await ask('http://pebble.example.org/'), 'https://pebble.example.org');
+  assert.equal(await ask('http://192.168.1.5:8080'), 'http://192.168.1.5:8080');
+});
